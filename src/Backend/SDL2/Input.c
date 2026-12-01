@@ -431,6 +431,8 @@ uint8_t Input_GetExtState1(void) {
 		state |= JPAD_EXT_SUBTYPE_INC;
 	if (key_state[SDL_SCANCODE_TAB])
 		state |= JPAD_EXT_SELECT;
+	if (key_state[SDL_SCANCODE_BACKSLASH])
+		state |= JPAD_EXT_RS_VERT;
 	if (key_state[SDL_SCANCODE_APOSTROPHE])
 		state |= JPAD_EXT_X;
 	if (key_state[SDL_SCANCODE_MINUS])
@@ -454,6 +456,8 @@ uint8_t Input_GetExtState1(void) {
 			state |= JPAD_EXT_SUBTYPE_DEC;
 		if (rs_right)
 			state |= JPAD_EXT_SUBTYPE_INC;
+		if (rs_up || rs_down)
+			state |= JPAD_EXT_RS_VERT;
 		if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK))
 			state |= JPAD_EXT_SELECT;
 		if (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > STICK_DEADZONE)

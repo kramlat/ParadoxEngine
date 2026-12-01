@@ -756,6 +756,12 @@ void QtHost_PumpEvents(void) {
 			editor_frame++;
 			if (editor_frame == start)
 				LevelEditor::Show(g_window);
+			if (const char *pick = getenv("SONIC_QT_EDITOR_PICK")) { // "id,subtype" (hex id): the object the clicks place and the cursor shows
+				int id = 0, sub = 0;
+				sscanf(pick, "%x,%x", &id, &sub);
+				if (editor_frame == start + 5)
+					LevelEditor::PickObject(id, sub);
+			}
 			if (editor_frame == start + 10 && a.size() >= 2) {
 				LevelEditor::Mouse(0, Qt::LeftButton, a[0].toInt(), a[1].toInt());
 				LevelEditor::Mouse(2, Qt::LeftButton, a[0].toInt(), a[1].toInt());

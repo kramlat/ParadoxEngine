@@ -35,6 +35,8 @@
 #define JPAD_EXT_SELECT (1 << 5)
 // The pad's X while debug placement or the level editor is on (next item; it is a jump button, the Genesis C, the rest of the time). ' on the keyboard
 #define JPAD_EXT_X (1 << 6)
+// The right stick up or down (\ on the keyboard): in the editor's ring mode, across or down
+#define JPAD_EXT_RS_VERT (1 << 7)
 
 // While debug mode's object placement is on (or the level editor), the pad's A, B, X and Y are the placement's (place, erase/enter and leave, next, previous item); at any other time the pad reads by its letters:
 // A is the Genesis A, B is B, and X and Y both C. The game sets this every frame (the level editor's own mode is known to the engine: EditorLive.h)

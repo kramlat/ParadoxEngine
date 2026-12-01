@@ -130,8 +130,7 @@ static Sst *GhostMake(uint8_t flags, uint8_t *kept) {
     o->x_pos.f.u = (int16_t)cursor_x;
     o->y_pos.f.u = (int16_t)cursor_y;
     o->render_flags = o->status = flags;
-    o->code(o);
-    if (o->code != NULL)
+    for (int run = 0; run < 4 && o->code != NULL; run++) // (the first runs set its picture and make what it is made of; an object that adds a part after its first frame has had four)
         o->code(o);
     if (o->code == NULL) { // (it deleted itself: nothing to show; what it made goes too)
         for (int i = 0; i < SST_COUNT; i++)
@@ -241,6 +240,7 @@ void Editor_Hold(void) {
     if (ext_pressed & JPAD_EXT_Y) pad_actions |= EDITOR_PAD_PREVIOUS;
     else if (ext_pressed & JPAD_EXT_X) pad_actions |= EDITOR_PAD_NEXT;
     if (ext_pressed & JPAD_EXT_SELECT) pad_actions |= EDITOR_PAD_TOGGLE;
+    if (ext_pressed & JPAD_EXT_RS_VERT) pad_actions |= EDITOR_PAD_ALIGN;
     if (ext_pressed & JPAD_EXT_VFLIP) pad_actions |= EDITOR_PAD_VFLIP;
     if (ext_pressed & JPAD_EXT_HFLIP) pad_actions |= EDITOR_PAD_HFLIP;
     if (ext_pressed & JPAD_EXT_SUBTYPE_DEC) pad_actions |= EDITOR_PAD_SUBTYPE_DEC;

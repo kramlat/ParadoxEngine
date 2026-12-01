@@ -58,6 +58,7 @@ void Editor_Hold(void);
 #define EDITOR_PAD_DELETE     (1 << 5) ///< B: delete the object (or ring) under the cursor, and nothing when there is none
 #define EDITOR_PAD_VFLIP      (1 << 6) ///< left trigger (-): turn the chosen object upside down, if it takes it
 #define EDITOR_PAD_HFLIP      (1 << 7) ///< right trigger (=): turn it to face the other way, if it takes it
+#define EDITOR_PAD_ALIGN      (1 << 9) ///< right stick up or down (\): rings across or down (ring mode)
 #define EDITOR_PAD_TOGGLE     (1 << 8) ///< Select (Tab): switch between placing objects and placing rings
 uint16_t Editor_TakePadActions(void);
 int Editor_LevelBottom(void); ///< the lowest Y the cursor goes to: the level's own height (at least $7FF)

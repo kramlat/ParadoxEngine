@@ -677,6 +677,18 @@ void SelectObjectRow(int row) {
 		w.objects->selectRow(row);
 }
 
+void PickObject(int id, int subtype) {
+	if (!IsOpen())
+		return;
+	w.filter->clear();
+	for (int i = 0; i < w.id_list->count(); i++)
+		if (w.id_list->item(i)->data(Qt::UserRole).toInt() == id) {
+			w.id_list->setCurrentRow(i);
+			break;
+		}
+	w.subtype->setValue(subtype);
+}
+
 bool SaveNow() {
 	return Save();
 }
@@ -860,7 +872,7 @@ void DrawOverlay(QPainter *p, const QRectF &dest, double scale) {
 		lines << QString("Click places %1 rings %2").arg(w.ring_count->value()).arg(w.vertical->isChecked() ? "down" : "across");
 	else
 		lines << QString("Click places $%1 %2  %3").arg(HexText(PickedId(), 2), ObjectLabel(PickedId()), SubtypeText(PickedId(), w.subtype->value()));
-	lines << QString("Pad  A place  B erase  X/Y object  RS subtype  LT y-flip  RT x-flip  Select objects/rings");
+	lines << QString("Pad  A place  B erase  X/Y object  RS subtype (rings: count, across/down)  LT y-flip  RT x-flip  Select objects/rings");
 	QFont mono("monospace");
 	mono.setStyleHint(QFont::Monospace);
 	mono.setPixelSize(qMax(10, int(6 * scale)));
@@ -915,7 +927,13 @@ void PadActions() {
 		if ((actions & EDITOR_PAD_HFLIP) && x_ok)
 			w.x_flip->setChecked(!w.x_flip->isChecked());
 	}
-	if (actions & (EDITOR_PAD_SUBTYPE_DEC | EDITOR_PAD_SUBTYPE_INC))
+	if (!objects) { // (ring mode: the right stick's sides change how many rings there are, its up and down whether they go across or down)
+		if (actions & (EDITOR_PAD_SUBTYPE_DEC | EDITOR_PAD_SUBTYPE_INC))
+			w.ring_count->setValue(w.ring_count->value() + ((actions & EDITOR_PAD_SUBTYPE_INC) ? 1 : 0) - ((actions & EDITOR_PAD_SUBTYPE_DEC) ? 1 : 0));
+		if (actions & EDITOR_PAD_ALIGN)
+			w.vertical->setChecked(!w.vertical->isChecked());
+	}
+	if (objects && (actions & (EDITOR_PAD_SUBTYPE_DEC | EDITOR_PAD_SUBTYPE_INC)))
 		w.subtype->setValue((w.subtype->value() + ((actions & EDITOR_PAD_SUBTYPE_INC) ? 1 : 0) - ((actions & EDITOR_PAD_SUBTYPE_DEC) ? 1 : 0)) & 0xFF);
 	if (actions & EDITOR_PAD_PLACE) {
 		if (objects) {
