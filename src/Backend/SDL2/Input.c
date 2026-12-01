@@ -418,6 +418,27 @@ uint8_t Input_GetState1(void) {
 	return pad_state;
 }
 
+// The directions of the left stick alone (and the keyboard's arrows with Shift held): the coarse movement of the level editor's cursor and debug mode's, which repeats while held; the D-pad's (and the plain arrows) are fine
+uint8_t Input_GetStickState1(void) {
+	uint8_t state = 0;
+	const uint8_t *key_state = KEYBOARD_STATE();
+	if (key_state[SDL_SCANCODE_LSHIFT] || key_state[SDL_SCANCODE_RSHIFT]) {
+		if (KeyBoundOf(Controls_Key, key_state, CTL_UP)) state |= JPAD_UP;
+		if (KeyBoundOf(Controls_Key, key_state, CTL_DOWN)) state |= JPAD_DOWN;
+		if (KeyBoundOf(Controls_Key, key_state, CTL_LEFT)) state |= JPAD_LEFT;
+		if (KeyBoundOf(Controls_Key, key_state, CTL_RIGHT)) state |= JPAD_RIGHT;
+	}
+	if (pad && SDL_GameControllerGetAttached(pad)) {
+		bool l, r, u, d;
+		StickDirectionsOf(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX), SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY), Controls_DeadzoneLeft, Controls_DeadzoneRing, &l, &r, &u, &d);
+		if (l) state |= JPAD_LEFT;
+		if (r) state |= JPAD_RIGHT;
+		if (u) state |= JPAD_UP;
+		if (d) state |= JPAD_DOWN;
+	}
+	return state;
+}
+
 // Extended (non-Genesis) bindings -- see Backend/Joypad.h's own comment.
 // Currently just debug mode's "cycle item backward": / on keyboard, a real
 // physical gamepad's Y button (not the Genesis-style virtual pad mapping

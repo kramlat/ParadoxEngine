@@ -46,6 +46,8 @@ extern bool joypad_placement_mode;
 uint8_t Joypad_GetState1(void);
 uint8_t Joypad_GetState2(void);
 uint8_t Joypad_GetExtState1(void);
+// Which of the directions come from the left stick (or the arrows with Shift): coarse movement, the kind that repeats; the D-pad's are fine, one pixel for each press (JPAD_UP, DOWN, LEFT, RIGHT)
+uint8_t Joypad_GetStickState1(void);
 
 // Debug console only (Console.c) -- toggles the backend's text-input mode
 // (SDL_StartTextInput/StopTextInput on the SDL2 backend) so typed

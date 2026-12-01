@@ -91,6 +91,17 @@ void Editor_SetGhost(bool on, bool ring, int id, int subtype, bool x_flip, bool 
 #define GHOST_PARTS 8
 static struct { Sst *sst; int dx, dy; } ghost_part[GHOST_PARTS];
 static int ghost_part_count;
+// An object drawn from a list of children (a chain, a bridge) holds their places in the level, not against itself: they are kept as they were made and carried by how far the cursor has gone since
+static int ghost_base_x, ghost_base_y;
+static SstChild ghost_main_kids[SST_CHILDREN], ghost_part_kids[GHOST_PARTS][SST_CHILDREN];
+static void GhostCarryChildren(Sst *o, const SstChild *kept) {
+    if (!(o->render_flags & SST_RENDER_MULTI_DRAW))
+        return;
+    for (int c = 0; c < o->child_count && c < SST_CHILDREN; c++) {
+        o->children[c].x = (int16_t)(kept[c].x + cursor_x - ghost_base_x);
+        o->children[c].y = (int16_t)(kept[c].y + cursor_y - ghost_base_y);
+    }
+}
 static bool ghost_x_ok, ghost_y_ok, ghost_dead; // (ghost_dead: the object deleted itself when made: it is not tried again until something changes)
 
 static void GhostPartDisplay(Sst *o) {
@@ -98,6 +109,7 @@ static void GhostPartDisplay(Sst *o) {
         if (ghost_part[i].sst == o) {
             o->x_pos.f.u = (int16_t)(cursor_x + ghost_part[i].dx);
             o->y_pos.f.u = (int16_t)(cursor_y + ghost_part[i].dy);
+            GhostCarryChildren(o, ghost_part_kids[i]);
             break;
         }
     Sst_Draw(o);
@@ -106,6 +118,7 @@ static void GhostPartDisplay(Sst *o) {
 static void GhostDisplay(Sst *o) {
     o->x_pos.f.u = (int16_t)cursor_x;
     o->y_pos.f.u = (int16_t)cursor_y;
+    GhostCarryChildren(o, ghost_main_kids);
     Sst_Draw(o);
 }
 
@@ -142,6 +155,9 @@ static Sst *GhostMake(uint8_t flags, uint8_t *kept) {
         return NULL;
     }
     *kept = (uint8_t)(o->render_flags & flags & 3);
+    ghost_base_x = cursor_x;
+    ghost_base_y = cursor_y;
+    memcpy(ghost_main_kids, o->children, sizeof(ghost_main_kids));
     ghost_part_count = 0;
     for (int i = 0; i < SST_COUNT; i++)
         if (!used[i] && sst[i].code != NULL) {
@@ -149,6 +165,7 @@ static Sst *GhostMake(uint8_t flags, uint8_t *kept) {
                 ghost_part[ghost_part_count].sst = &sst[i];
                 ghost_part[ghost_part_count].dx = sst[i].x_pos.f.u - o->x_pos.f.u;
                 ghost_part[ghost_part_count].dy = sst[i].y_pos.f.u - o->y_pos.f.u;
+                memcpy(ghost_part_kids[ghost_part_count], sst[i].children, sizeof(ghost_part_kids[0]));
                 sst[i].code = GhostPartDisplay;
                 ghost_part_count++;
             } else {
@@ -248,15 +265,21 @@ void Editor_Hold(void) {
     if (ext_pressed & JPAD_EXT_HFLIP) pad_actions |= EDITOR_PAD_HFLIP;
     if (ext_pressed & JPAD_EXT_SUBTYPE_DEC) pad_actions |= EDITOR_PAD_SUBTYPE_DEC;
     if (ext_pressed & JPAD_EXT_SUBTYPE_INC) pad_actions |= EDITOR_PAD_SUBTYPE_INC;
-    const bool moving = (pad & (JPAD_UP | JPAD_DOWN | JPAD_LEFT | JPAD_RIGHT)) != 0;
+    // The left stick (or Shift and the arrows) moves the cursor coarsely, faster the longer it is held; the D-pad moves it a pixel for each press, with no repeat
+    const uint8_t dirs = JPAD_UP | JPAD_DOWN | JPAD_LEFT | JPAD_RIGHT;
+    const uint8_t stick = Joypad_GetStickState1() & dirs, dpad = pad & dirs & (uint8_t)~stick;
+    static uint8_t dpad_before;
+    const uint8_t dpad_pressed = (uint8_t)(dpad & ~dpad_before);
+    dpad_before = dpad;
+    const bool moving = stick != 0;
     if (moving) {
         if (move_speed < 16) move_speed++; // (4 pixels a frame at first, 16 after a quarter of a second)
     } else {
         move_speed = 0;
     }
     const int step = moving ? 4 + (move_speed * 12) / 16 : 0;
-    int nx = cursor_x + ((pad & JPAD_RIGHT) ? step : 0) - ((pad & JPAD_LEFT) ? step : 0);
-    int ny = cursor_y + ((pad & JPAD_DOWN) ? step : 0) - ((pad & JPAD_UP) ? step : 0);
+    int nx = cursor_x + ((stick & JPAD_RIGHT) ? step : 0) - ((stick & JPAD_LEFT) ? step : 0) + ((dpad_pressed & JPAD_RIGHT) ? 1 : 0) - ((dpad_pressed & JPAD_LEFT) ? 1 : 0);
+    int ny = cursor_y + ((stick & JPAD_DOWN) ? step : 0) - ((stick & JPAD_UP) ? step : 0) + ((dpad_pressed & JPAD_DOWN) ? 1 : 0) - ((dpad_pressed & JPAD_UP) ? 1 : 0);
     nx = nx < 0 ? 0 : (nx > 0x3FFF ? 0x3FFF : nx);
     const int bottom = Editor_LevelBottom();
     ny = ny < 0 ? 0 : (ny > bottom ? bottom : ny);
