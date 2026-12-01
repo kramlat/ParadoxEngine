@@ -760,6 +760,15 @@ void QtHost_PumpEvents(void) {
 				LevelEditor::Mouse(0, Qt::LeftButton, a[0].toInt(), a[1].toInt());
 				LevelEditor::Mouse(2, Qt::LeftButton, a[0].toInt(), a[1].toInt());
 			}
+			if (const char *move = getenv("SONIC_QT_EDITOR_MOVE")) { // "dx,dy": from 20 frames after the editor opened the cursor moves that many pixels each frame for 90 frames (what the pad does), to see how the planes follow it
+				int dx = 0, dy = 0;
+				sscanf(move, "%d,%d", &dx, &dy);
+				if (editor_frame > start + 20 && editor_frame <= start + 110) {
+					int cx, cy;
+					Editor_GetCursor(&cx, &cy);
+					Editor_SetCursor(cx + dx, cy + dy);
+				}
+			}
 			if (const char *drag = getenv("SONIC_QT_EDITOR_DRAG")) { // "dx,dy": drags the object just placed (a press on it, a move, a release)
 				int dx = 0, dy = 0;
 				sscanf(drag, "%d,%d", &dx, &dy);
