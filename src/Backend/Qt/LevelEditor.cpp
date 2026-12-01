@@ -49,6 +49,7 @@ namespace {
 enum ObjectColumn { ColX, ColY, ColId, ColName, ColSubtype, ColXFlip, ColYFlip, ColRemember, ObjectColumnCount };
 enum RingColumn { RingColX, RingColY, RingColCount, RingColVertical, RingColumnCount };
 constexpr int kPickRadius = 12;
+constexpr int kUnderCursor = 6; // (the pad's B erases what is under the cursor: an object or a ring right at it, and nothing when there is none)
 
 struct Window {
 	QDialog *dialog = nullptr;
@@ -90,6 +91,17 @@ QString OutputFolder() {
 QString ObjectLabel(int id) {
 	const char *name = Peek_ObjectName(id);
 	return name ? QString::fromUtf8(name) : QString();
+}
+
+// What a subtype is called: the game's own name for it (a monitor's icon), else "generic" for a plain 0
+QString SubtypeLabel(int id, int subtype) {
+	if (const char *name = Peek_SubtypeName(id, subtype))
+		return QString::fromLatin1(name);
+	return subtype == 0 ? QString("generic") : QString();
+}
+QString SubtypeText(int id, int subtype) { // "sub $04 Rings"
+	const QString name = SubtypeLabel(id, subtype);
+	return name.isEmpty() ? QString("sub $%1").arg(HexText(subtype, 2)) : QString("sub $%1 %2").arg(HexText(subtype, 2), name);
 }
 
 QString LevelTitle(const EditorPeek &peek) {
@@ -801,30 +813,21 @@ void DrawOverlay(QPainter *p, const QRectF &dest, double scale) {
 	Editor_GetCursor(&cx, &cy);
 	const QPointF cursor = to_widget(cx, cy);
 	p->setBrush(Qt::NoBrush);
-	if (w.place_rings->isChecked()) { // (the rings C would place: the line itself, each ring where it would be, down or across, the first at the cursor)
-		const int n = w.ring_count->value();
-		const bool down = w.vertical->isChecked();
-		for (int i = 0; i < n; i++) {
-			const QPointF at = to_widget(down ? cx : cx + i * 0x18, down ? cy + i * 0x18 : cy);
-			p->setPen(QPen(QColor(255, 255, 80), 2));
-			p->drawEllipse(at, half * 1.1, half * 1.1);
-			p->setPen(QPen(QColor(255, 160, 0), 2));
-			p->drawEllipse(at, half * 0.6, half * 0.6);
-		}
-	} else { // (the object: its box, as a placed one is drawn, with its id, a cross at the spot, and an arrow for each flip)
+	{ // (the thing itself is drawn by the game at the cursor; this marks the exact spot with a small cross, and an arrow for each flip)
 		const QPointF at = cursor;
-		p->setPen(QPen(QColor(255, 255, 80), 2));
-		p->drawRect(QRectF(at.x() - half, at.y() - half, half * 2, half * 2));
-		p->drawLine(QPointF(at.x() - half * 1.5, at.y()), QPointF(at.x() + half * 1.5, at.y()));
-		p->drawLine(QPointF(at.x(), at.y() - half * 1.5), QPointF(at.x(), at.y() + half * 1.5));
-		if (w.x_flip->isChecked())
-			p->drawText(QPointF(at.x() - half * 2.2, at.y() + 4), "<");
-		if (w.y_flip->isChecked())
-			p->drawText(QPointF(at.x() - 3, at.y() + half * 2.4), "v");
+		p->setPen(QPen(QColor(255, 255, 80), 1));
+		p->drawLine(QPointF(at.x() - half * 0.7, at.y()), QPointF(at.x() + half * 0.7, at.y()));
+		p->drawLine(QPointF(at.x(), at.y() - half * 0.7), QPointF(at.x(), at.y() + half * 0.7));
+		if (!w.place_rings->isChecked()) {
+			if (w.x_flip->isChecked())
+				p->drawText(QPointF(at.x() - half * 2.2, at.y() + 4), "<");
+			if (w.y_flip->isChecked())
+				p->drawText(QPointF(at.x() - 3, at.y() + half * 2.4), "v");
+		}
 	}
 	{ // (what C would place: its id, name and subtype, beside the cursor)
 		const QString what = w.place_rings->isChecked() ? QString("%1 rings").arg(w.ring_count->value())
-		                                                : QString("$%1 %2  sub $%3").arg(HexText(PickedId(), 2), ObjectLabel(PickedId()), HexText(w.subtype->value(), 2));
+		                                                : QString("$%1 %2  %3").arg(HexText(PickedId(), 2), ObjectLabel(PickedId()), SubtypeText(PickedId(), w.subtype->value()));
 		p->setPen(QColor(255, 255, 80));
 		p->drawText(QPointF(cursor.x() + half * 1.8, cursor.y() - half * 1.2), what);
 	}
@@ -848,7 +851,7 @@ void DrawOverlay(QPainter *p, const QRectF &dest, double scale) {
 	lines << QString("Objects %1  Rings %2  Remembered %3/255").arg(level.object_count).arg(level.ring_count).arg(EditorLevel_RememberCount(&level));
 	if (w.tabs->currentIndex() == 0 && selected >= 0 && selected < level.object_count) {
 		const EditorObject &o = level.objects[selected];
-		lines << QString("Selected #%1  $%2 %3  sub $%4").arg(selected).arg(HexText(o.id, 2), ObjectLabel(o.id), HexText(o.subtype, 2));
+		lines << QString("Selected #%1  $%2 %3  %4").arg(selected).arg(HexText(o.id, 2), ObjectLabel(o.id), SubtypeText(o.id, o.subtype));
 	} else if (w.tabs->currentIndex() == 1 && w.rings->currentRow() >= 0 && w.rings->currentRow() < level.ring_count) {
 		const EditorRing &r = level.rings[w.rings->currentRow()];
 		lines << QString("Selected #%1  %2 rings %3").arg(w.rings->currentRow()).arg(r.count).arg(r.vertical ? "down" : "across");
@@ -856,7 +859,7 @@ void DrawOverlay(QPainter *p, const QRectF &dest, double scale) {
 	if (w.place_rings->isChecked())
 		lines << QString("Click places %1 rings %2").arg(w.ring_count->value()).arg(w.vertical->isChecked() ? "down" : "across");
 	else
-		lines << QString("Click places $%1 %2  sub $%3").arg(HexText(PickedId(), 2), ObjectLabel(PickedId()), HexText(w.subtype->value(), 2));
+		lines << QString("Click places $%1 %2  %3").arg(HexText(PickedId(), 2), ObjectLabel(PickedId()), SubtypeText(PickedId(), w.subtype->value()));
 	QFont mono("monospace");
 	mono.setStyleHint(QFont::Monospace);
 	mono.setPixelSize(qMax(10, int(6 * scale)));
@@ -898,6 +901,14 @@ void PadActions() {
 			}
 		}
 	}
+	if (actions & (EDITOR_PAD_VFLIP | EDITOR_PAD_HFLIP) && objects) { // (the flips the chosen object takes: the left trigger turns it upside down, the right one to face the other way)
+		bool x_ok = false, y_ok = false;
+		Editor_GhostFlips(&x_ok, &y_ok);
+		if ((actions & EDITOR_PAD_VFLIP) && y_ok)
+			w.y_flip->setChecked(!w.y_flip->isChecked());
+		if ((actions & EDITOR_PAD_HFLIP) && x_ok)
+			w.x_flip->setChecked(!w.x_flip->isChecked());
+	}
 	if (actions & (EDITOR_PAD_SUBTYPE_DEC | EDITOR_PAD_SUBTYPE_INC))
 		w.subtype->setValue((w.subtype->value() + ((actions & EDITOR_PAD_SUBTYPE_INC) ? 1 : 0) - ((actions & EDITOR_PAD_SUBTYPE_DEC) ? 1 : 0)) & 0xFF);
 	if (actions & EDITOR_PAD_PLACE) {
@@ -918,7 +929,7 @@ void PadActions() {
 		}
 	}
 	if (actions & EDITOR_PAD_DELETE) {
-		const int found = objects ? EditorLevel_FindObject(&level, cx, cy, kPickRadius) : EditorLevel_FindRing(&level, cx, cy, kPickRadius);
+		const int found = objects ? EditorLevel_FindObject(&level, cx, cy, kUnderCursor) : EditorLevel_FindRing(&level, cx, cy, kUnderCursor);
 		if (found >= 0) {
 			objects ? EditorLevel_RemoveObject(&level, found) : EditorLevel_RemoveRing(&level, found);
 			Changed("Deleted.");
@@ -955,6 +966,10 @@ void Poll() {
 		w.playtest_button->blockSignals(false);
 	}
 	w.playtest_button->setText(editor_playtest ? "Back to editing" : "Playtest (show Sonic)");
+	if (Editing()) // (the cursor the pad moves is drawn by the game as what C would place: the object as it looks, or the rings)
+		Editor_SetGhost(w.drag_object < 0 && w.drag_ring < 0, w.place_rings->isChecked(), PickedId(), w.subtype->value(), w.x_flip->isChecked(), w.y_flip->isChecked(), w.ring_count->value(), w.vertical->isChecked());
+	else
+		Editor_SetGhost(false, false, 0, 0, false, false, 0, false);
 	PadActions();
 }
 

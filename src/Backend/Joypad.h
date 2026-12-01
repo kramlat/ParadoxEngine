@@ -28,6 +28,9 @@
 // needed in the backend itself).
 #define JPAD_EXT_SUBTYPE_DEC (1 << 1)
 #define JPAD_EXT_SUBTYPE_INC (1 << 2)
+// The level editor's object flips: the left trigger flips the object upside down, the right trigger turns it to face the other way (- and = on the keyboard)
+#define JPAD_EXT_VFLIP (1 << 3)
+#define JPAD_EXT_HFLIP (1 << 4)
 
 //Joupad interface
 uint8_t Joypad_GetState1(void);

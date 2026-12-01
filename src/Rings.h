@@ -30,6 +30,9 @@ typedef struct {
 extern uint8_t rings_frame;
 void Rings_SetLook(const uint8_t *mappings, uint16_t art_tile);
 
+/// The level editor's cursor while it places rings: `count` rings from (x, y), down or across, drawn like the level's own (not in the layout). Off when `on` is false.
+void Rings_SetGhost(bool on, int x, int y, int count, bool vertical);
+
 /// Starts a level: every ring is there again. `layout` may be NULL (a level with no rings).
 void Rings_Init(const uint8_t *layout);
 

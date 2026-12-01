@@ -11,6 +11,8 @@
 #include "LevelData.h"
 #include "LevelLayout.h"
 #include "ScrollEngine.h"
+#include "Rings.h"
+#include "EngineConstants.h"
 
 EditorSession editor_session;
 bool editor_open;
@@ -58,6 +60,142 @@ void Editor_SetCursor(int x, int y) {
     cursor_y = y < 0 ? 0 : y;
 }
 
+bool Editor_CentreCamera(int16_t *camera_x, int16_t *camera_y, int min_x, int max_x, int min_y, int max_y) {
+    if (!Editor_Editing())
+        return false;
+    // (across, the camera is not held to the level's edges: the cursor is in the middle of the picture even at the level's first column, where the picture shows the level wrapped round beside it)
+    (void)min_x; (void)max_x;
+    int tx = cursor_x - screen_width / 2, ty = cursor_y - screen_height / 2;
+    if (ty > max_y) ty = max_y;
+    if (ty < min_y) ty = min_y;
+    *camera_x = (int16_t)tx;
+    *camera_y = (int16_t)ty;
+    return true;
+}
+
+// ---- The ghost: what a click would place, drawn where it would go ----
+static struct { bool on, ring, x_flip, y_flip, vertical; int id, subtype, count; } ghost;
+static Sst *ghost_sst;
+static struct { int id, subtype; bool x_flip, y_flip; } ghost_made;
+
+void Editor_SetGhost(bool on, bool ring, int id, int subtype, bool x_flip, bool y_flip, int ring_count, bool ring_vertical) {
+    ghost.on = on; ghost.ring = ring; ghost.id = id; ghost.subtype = subtype; ghost.x_flip = x_flip; ghost.y_flip = y_flip;
+    ghost.count = ring_count; ghost.vertical = ring_vertical;
+}
+
+// (the ghost: the object as its own first runs left it, and what it made beside itself (a monitor's icon, the parts of a bridge) kept to stand where they stood against it; none of them run, they are drawn)
+#define GHOST_PARTS 8
+static struct { Sst *sst; int dx, dy; } ghost_part[GHOST_PARTS];
+static int ghost_part_count;
+static bool ghost_x_ok, ghost_y_ok, ghost_dead; // (ghost_dead: the object deleted itself when made: it is not tried again until something changes)
+
+static void GhostPartDisplay(Sst *o) {
+    for (int i = 0; i < ghost_part_count; i++)
+        if (ghost_part[i].sst == o) {
+            o->x_pos.f.u = (int16_t)(cursor_x + ghost_part[i].dx);
+            o->y_pos.f.u = (int16_t)(cursor_y + ghost_part[i].dy);
+            break;
+        }
+    Sst_Draw(o);
+}
+
+static void GhostDisplay(Sst *o) {
+    o->x_pos.f.u = (int16_t)cursor_x;
+    o->y_pos.f.u = (int16_t)cursor_y;
+    Sst_Draw(o);
+}
+
+static void GhostRemove(void) {
+    if (ghost_sst != NULL && ghost_sst->code == GhostDisplay)
+        Sst_Delete(ghost_sst);
+    for (int i = 0; i < ghost_part_count; i++)
+        if (ghost_part[i].sst->code == GhostPartDisplay)
+            Sst_Delete(ghost_part[i].sst);
+    ghost_sst = NULL;
+    ghost_part_count = 0;
+}
+
+// Makes the ghost with the given flips; `kept` says which of the flips the object left standing after its first runs (an object that takes them keeps the bits)
+static Sst *GhostMake(uint8_t flags, uint8_t *kept) {
+    bool used[SST_COUNT];
+    for (int i = 0; i < SST_COUNT; i++)
+        used[i] = sst[i].code != NULL;
+    Sst *o = Sst_Allocate();
+    if (o == NULL)
+        return NULL;
+    used[o - sst] = true;
+    o->code = sst_object_codes[ghost.id & 0xFF];
+    o->subtype = (uint8_t)ghost.subtype;
+    o->x_pos.f.u = (int16_t)cursor_x;
+    o->y_pos.f.u = (int16_t)cursor_y;
+    o->render_flags = o->status = flags;
+    o->code(o);
+    if (o->code != NULL)
+        o->code(o);
+    if (o->code == NULL) { // (it deleted itself: nothing to show; what it made goes too)
+        for (int i = 0; i < SST_COUNT; i++)
+            if (!used[i] && sst[i].code != NULL)
+                Sst_Delete(&sst[i]);
+        return NULL;
+    }
+    *kept = (uint8_t)(o->render_flags & flags & 3);
+    ghost_part_count = 0;
+    for (int i = 0; i < SST_COUNT; i++)
+        if (!used[i] && sst[i].code != NULL) {
+            if (ghost_part_count < GHOST_PARTS) {
+                ghost_part[ghost_part_count].sst = &sst[i];
+                ghost_part[ghost_part_count].dx = sst[i].x_pos.f.u - o->x_pos.f.u;
+                ghost_part[ghost_part_count].dy = sst[i].y_pos.f.u - o->y_pos.f.u;
+                sst[i].code = GhostPartDisplay;
+                ghost_part_count++;
+            } else {
+                Sst_Delete(&sst[i]);
+            }
+        }
+    o->code = GhostDisplay;
+    return o;
+}
+
+void Editor_GhostFlips(bool *x_flip_ok, bool *y_flip_ok) {
+    *x_flip_ok = ghost_sst != NULL && ghost_x_ok;
+    *y_flip_ok = ghost_sst != NULL && ghost_y_ok;
+}
+
+static void GhostUpdate(void) {
+    Rings_SetGhost(Editor_Editing() && ghost.on && ghost.ring, cursor_x, cursor_y, ghost.count, ghost.vertical);
+    const bool want = Editor_Editing() && ghost.on && !ghost.ring && sst_object_codes[ghost.id & 0xFF] != NULL;
+    const bool alive = ghost_sst != NULL && ghost_sst->code == GhostDisplay;
+    const bool same = (alive || ghost_dead) && ghost_made.id == ghost.id && ghost_made.subtype == ghost.subtype && ghost_made.x_flip == ghost.x_flip && ghost_made.y_flip == ghost.y_flip;
+    if (!want) {
+        if (alive)
+            GhostRemove();
+        ghost_dead = false;
+        return;
+    }
+    if (alive && !same)
+        GhostRemove();
+    if (same)
+        return;
+    GhostRemove();
+    uint8_t kept = 0;
+    if (ghost_made.id != ghost.id || ghost_made.subtype != ghost.subtype || (!alive && !ghost_dead)) { // (what flips this object takes: made once with both flips on, and what stayed of them)
+        Sst *probe = GhostMake(3, &kept);
+        ghost_x_ok = probe != NULL && (kept & 1);
+        ghost_y_ok = probe != NULL && (kept & 2);
+        if (probe != NULL) {
+            ghost_sst = probe;
+            GhostRemove();
+        }
+    }
+    const uint8_t flags = (uint8_t)((ghost.x_flip && ghost_x_ok ? 1 : 0) | (ghost.y_flip && ghost_y_ok ? 2 : 0));
+    ghost_sst = GhostMake(flags, &kept);
+    ghost_dead = ghost_sst == NULL;
+    ghost_made.id = ghost.id;
+    ghost_made.subtype = ghost.subtype;
+    ghost_made.x_flip = ghost.x_flip;
+    ghost_made.y_flip = ghost.y_flip;
+}
+
 void Editor_GetCursor(int *x, int *y) {
     *x = cursor_x;
     *y = cursor_y;
@@ -86,8 +224,10 @@ void Editor_Hold(void) {
     if (!editor_present)
         return;
     HoldColours();
-    if (editor_playtest)
+    if (editor_playtest) {
+        GhostUpdate();
         return; // (the player is playing)
+    }
     // The pad (or the keys that stand for it) is object placement mode's: the D-pad moves the cursor, and the camera with it, faster the longer it is held (debug mode's own ramp); C places, A and Y choose the next and the
     // previous object, the right stick or [ ] the subtype, B deletes what is under the cursor. The window (Qt side) takes the actions with Editor_TakePadActions: it knows what is chosen
     const uint8_t pad = Joypad_GetState1(), ext = Joypad_GetExtState1();
@@ -99,6 +239,8 @@ void Editor_Hold(void) {
     if (pressed & JPAD_B) pad_actions |= EDITOR_PAD_DELETE;
     if (ext_pressed & JPAD_EXT_Y) pad_actions |= EDITOR_PAD_PREVIOUS;
     else if (pressed & JPAD_A) pad_actions |= EDITOR_PAD_NEXT;
+    if (ext_pressed & JPAD_EXT_VFLIP) pad_actions |= EDITOR_PAD_VFLIP;
+    if (ext_pressed & JPAD_EXT_HFLIP) pad_actions |= EDITOR_PAD_HFLIP;
     if (ext_pressed & JPAD_EXT_SUBTYPE_DEC) pad_actions |= EDITOR_PAD_SUBTYPE_DEC;
     if (ext_pressed & JPAD_EXT_SUBTYPE_INC) pad_actions |= EDITOR_PAD_SUBTYPE_INC;
     const bool moving = (pad & (JPAD_UP | JPAD_DOWN | JPAD_LEFT | JPAD_RIGHT)) != 0;
@@ -120,6 +262,7 @@ void Editor_Hold(void) {
     player->x_pos.f.u = EDITOR_PARK;
     player->y_pos.f.u = EDITOR_PARK;
     player->x_vel = player->y_vel = player->ground_vel = 0;
+    GhostUpdate(); // (after the cursor has moved: the ghost is where the cursor is)
 }
 
 static int16_t saved_x, saved_y;

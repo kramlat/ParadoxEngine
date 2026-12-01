@@ -151,7 +151,7 @@ public:
 		overlay->paint = [this](QPainter *p) {
 			if (on_overlay && !picture.isEmpty()) {
 				const QRectF dest = PictureView_Fit(QSizeF(size()), picture);
-				on_overlay(p, dest, dest.width() / picture.width());
+				on_overlay(p, dest, dest.width() / picture.width() * PicturePerGamePixel()); // (the overlay is in the game's pixels: the picture may be a few times as big)
 			}
 		};
 	}
@@ -182,13 +182,18 @@ public:
 	QSize sizeHint() const override { return picture; }
 
 protected:
-	// The picture's pixel under a point of the widget (the picture is centred and scaled, with bars round it)
+	// How many pixels of the picture are one pixel of the game's own (the window's frames are made a few times as big)
+	double PicturePerGamePixel() const {
+		return screen_width > 0 && !picture.isEmpty() ? qMax(1.0, double(picture.width()) / screen_width) : 1.0;
+	}
+	// The game's pixel under a point of the widget (the picture is centred and scaled, with bars round it)
 	bool toPicture(const QPoint &at, int &x, int &y) const {
 		if (picture.isEmpty())
 			return false;
 		const double scale = qMin(double(width()) / picture.width(), double(height()) / picture.height());
-		x = int(std::floor((at.x() - (width() - picture.width() * scale) / 2) / scale));
-		y = int(std::floor((at.y() - (height() - picture.height() * scale) / 2) / scale));
+		const double per_pixel = PicturePerGamePixel(); // (the mouse is in the game's pixels, which the level editor places things by)
+		x = int(std::floor((at.x() - (width() - picture.width() * scale) / 2) / scale / per_pixel));
+		y = int(std::floor((at.y() - (height() - picture.height() * scale) / 2) / scale / per_pixel));
 		return true;
 	}
 

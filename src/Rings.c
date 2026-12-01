@@ -48,6 +48,16 @@ static int FirstFrom(uint16_t x) {
     return lo;
 }
 
+// The level editor's cursor when it places rings: the rings that a click would place, drawn as the level's own rings are
+static struct { bool on; int x, y, count; bool vertical; } ghost;
+void Rings_SetGhost(bool on, int x, int y, int count, bool vertical) {
+    ghost.on = on;
+    ghost.x = x;
+    ghost.y = y;
+    ghost.count = count;
+    ghost.vertical = vertical;
+}
+
 void Rings_SetLook(const uint8_t *mappings, uint16_t art_tile) {
     ring_mappings = mappings;
     ring_art_tile = art_tile;
@@ -120,7 +130,7 @@ int Rings_Collide(int16_t x, int16_t y, uint8_t y_radius) {
 }
 
 void Rings_Render(sprite_t **sprite, uint8_t *sprite_i, const SpriteView *view, int16_t top, int view_w) {
-    if (ring_count == 0 || ring_mappings == NULL)
+    if ((ring_count == 0 && !ghost.on) || ring_mappings == NULL)
         return;
     const SpriteLayer *layer = &view->layer[1];
     const int16_t cam_x = layer->x ? *layer->x : 0, cam_y = layer->y ? *layer->y : 0;
@@ -143,6 +153,19 @@ void Rings_Render(sprite_t **sprite, uint8_t *sprite_i, const SpriteView *view, 
         const unsigned frame = status[i].frame != 0 ? status[i].frame : rings_frame;
         const uint8_t *pieces;
         const uint16_t count = Mappings_FramePieces(ring_mappings, frame, &pieces);
+        if (count == 0 || *sprite_i >= BUFFER_SPRITES)
+            continue;
+        BuildSpr_PiecesS3(sprite, sprite_i, (uint16_t)x, (uint16_t)(y + y_base), ring_art_tile, pieces, count, view_w);
+    }
+    for (int n = 0; ghost.on && n < ghost.count; n++) { // (the editor's: where a click would put each ring, spinning with the rest)
+        const int gx = ghost.vertical ? ghost.x : ghost.x + n * RING_SPACING, gy = ghost.vertical ? ghost.y + n * RING_SPACING : ghost.y;
+        uint16_t y = (uint16_t)((gy - cam_y + 8) & LEVEL_SPRITE_Y_WRAP);
+        if (y >= SCREEN_HEIGHT + 0x10)
+            continue;
+        y = (uint16_t)(y + 0x78);
+        const int16_t x = (int16_t)(gx - cam_x + 0x80);
+        const uint8_t *pieces;
+        const uint16_t count = Mappings_FramePieces(ring_mappings, rings_frame, &pieces);
         if (count == 0 || *sprite_i >= BUFFER_SPRITES)
             continue;
         BuildSpr_PiecesS3(sprite, sprite_i, (uint16_t)x, (uint16_t)(y + y_base), ring_art_tile, pieces, count, view_w);

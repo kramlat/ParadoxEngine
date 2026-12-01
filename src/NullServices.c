@@ -47,6 +47,7 @@ WEAK void Peek_GetObject(int slot, ObjectPeek *out) { (void)slot; (void)out; }
 WEAK const uint8_t *Peek_ObjectBytes(int slot, int *size) { (void)slot; if (size) *size = 0; return NULL; }
 WEAK void Peek_EditorState(EditorPeek *out) { memset(out, 0, sizeof(*out)); }
 WEAK const char *Peek_ObjectName(int id) { (void)id; return NULL; }
+WEAK const char *Peek_SubtypeName(int id, int subtype) { (void)id; (void)subtype; return NULL; }
 WEAK const char *Peek_LevelObjectsFolder(void) { return NULL; }
 WEAK const char *Peek_LevelRingsFolder(void) { return NULL; }
 WEAK const char *Peek_LevelName(int zone, int act) { (void)zone; (void)act; return NULL; }

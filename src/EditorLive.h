@@ -55,7 +55,9 @@ void Editor_Hold(void);
 #define EDITOR_PAD_PREVIOUS   (1 << 2) ///< Y: the one before
 #define EDITOR_PAD_SUBTYPE_DEC (1 << 3) ///< right stick left, [
 #define EDITOR_PAD_SUBTYPE_INC (1 << 4) ///< right stick right, ]
-#define EDITOR_PAD_DELETE     (1 << 5) ///< B: delete the object (or ring) nearest the cursor
+#define EDITOR_PAD_DELETE     (1 << 5) ///< B: delete the object (or ring) under the cursor, and nothing when there is none
+#define EDITOR_PAD_VFLIP      (1 << 6) ///< left trigger (-): turn the chosen object upside down, if it takes it
+#define EDITOR_PAD_HFLIP      (1 << 7) ///< right trigger (=): turn it to face the other way, if it takes it
 uint8_t Editor_TakePadActions(void);
 int Editor_LevelBottom(void); ///< the lowest Y the cursor goes to: the level's own height (at least $7FF)
 /// The camera follows the cursor, not the player: around the game's camera scroll the cursor stands in for the first player (so nothing else sees it: the signpost, the checkpoints and the other things that wait for
@@ -107,6 +109,13 @@ const uint8_t *Editor_CurveAngles(void);
 /// After changing tile `tile` of the art, its picture in the video memory; after changing blocks or chunks, the level's planes drawn again from them
 void Editor_CommitArt(int tile);
 void Editor_RedrawLevel(void);
+
+/// The editor's cursor (the one the pad moves) as the thing C would place: an object (its id, subtype and flips: made as the game makes it, drawn at the cursor and not run) or a line of rings from the cursor. `on` false hides it.
+/// Which flips the chosen object takes (what its own first runs leave of them): false for an object that ignores them, or while there is none
+void Editor_GhostFlips(bool *x_flip_ok, bool *y_flip_ok);
+void Editor_SetGhost(bool on, bool ring, int id, int subtype, bool x_flip, bool y_flip, int ring_count, bool ring_vertical);
+/// While the level is edited the camera looks with the cursor in the middle of the picture: after the game's own scroll, this moves the camera (x, y in pixels) there, kept inside the limits the scroll uses. True when it moved it.
+bool Editor_CentreCamera(int16_t *camera_x, int16_t *camera_y, int min_x, int max_x, int min_y, int max_y);
 
 /// The palette: a colour as the Mega Drive has it ($0BGR, 3 bits each, the low bit of each unused). A colour the editor sets is kept as set (the game's cycles and fades do not take it back) until the editor closes.
 uint16_t Editor_GetColour(int line, int index);

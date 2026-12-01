@@ -56,6 +56,8 @@ void Peek_EditorState(EditorPeek *out);
 /// The name of an object id for the editor's list (NULL: the game does not name it), and the names of the resource files a level's layouts are kept in: the folder of each kind ("S2Objects") and the
 /// level's name in it ("SSZ1"), so that a saved file can be copied back over the one in the game's res/ folder. NULL when the game does not say; the editor then names its files by zone, act and kind.
 const char *Peek_ObjectName(int id);
+/// What a subtype of an object is called ("Static" for a monitor's 0, "Rings" for its 4), for the editor's cursor and lists; NULL when the game does not say (the editor calls a plain 0 "generic")
+const char *Peek_SubtypeName(int id, int subtype);
 const char *Peek_LevelObjectsFolder(void);
 const char *Peek_LevelRingsFolder(void);
 const char *Peek_LevelName(int zone, int act);
