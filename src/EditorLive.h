@@ -128,6 +128,8 @@ void Editor_SetWaterView(bool on);
 bool Editor_WaterView(void);
 /// True when the level has a water palette, or the editor has made one: the terrain's save writes it
 bool Editor_WaterPaletteInUse(void);
+/// The tint the level's own water palette has (its colours' average, brightest channel full); false when the level has none
+bool Editor_WaterTint(int *r, int *g, int *b);
 /// Makes the water palette from the dry one with a tint colour (0 to 255 each; a sea blue is about 60, 140, 255): a start to draw over
 void Editor_WaterFromDry(int tint_r, int tint_g, int tint_b);
 

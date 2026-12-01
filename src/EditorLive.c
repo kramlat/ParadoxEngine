@@ -517,6 +517,34 @@ bool Editor_WaterPaletteInUse(void) {
     return false;
 }
 
+// The colour the level's existing water palette leans to: the average of its colours (the loaded palette, not the editor's changes), scaled so its brightest channel is full. False when the level has no water palette.
+bool Editor_WaterTint(int *r, int *g, int *b) {
+    long sum[3] = { 0, 0, 0 };
+    int n = 0;
+    for (int line = 0; line < 4; line++)
+        for (int i = 1; i < 16; i++) {
+            const uint16_t w = wet_palette_dup[line][i];
+            if (w == 0)
+                continue;
+            sum[0] += (w >> 1) & 7;
+            sum[1] += (w >> 5) & 7;
+            sum[2] += (w >> 9) & 7;
+            n++;
+        }
+    if (n == 0)
+        return false;
+    int top = 0;
+    for (int c = 0; c < 3; c++)
+        if (sum[c] > top)
+            top = (int)sum[c];
+    if (top == 0)
+        return false;
+    *r = (int)(sum[0] * 255 / top);
+    *g = (int)(sum[1] * 255 / top);
+    *b = (int)(sum[2] * 255 / top);
+    return true;
+}
+
 // The water palette made from the dry one with a tint (the colour the water takes, 0 to 255 each): each colour is dimmed (the reds most) and mixed with its own brightness in the tint's colour, so the greys of the level take the tint and the colours that match it stay strong
 void Editor_WaterFromDry(int tint_r, int tint_g, int tint_b) {
     static const float dim[3] = { 0.35f, 0.65f, 0.85f };
