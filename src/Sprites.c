@@ -48,7 +48,7 @@ static const uint8_t sprite_sizes_2p[16] = { 0, 0, 1, 1, 4, 4, 5, 5, 8, 8, 9, 9,
 // `base_tile` is added to every piece's tile; the 2-player form uses the pieces' second tile word and the half-height sizes.
 // `s3` reads Sonic 3's pieces (6 bytes: no second tile word). `cull_w` (not 0) skips a piece that is out of the view as Sonic 3's multi-draw does (sub_1B070): its sprite Y at or above -32 or at 224 and below, its X at or
 // above -32 or at `cull_w` and past (all in sprite coordinates, so +128), without using a sprite for it.
-static void DrawPiecesEx(sprite_t **sprite, uint8_t *sprite_i, uint16_t x, uint16_t y, uint16_t base_tile, const tilebank_t *bank, uint8_t palette_group, bool x_flip, bool y_flip, bool two_p, const uint8_t *piece, unsigned count, bool s3, int cull_w) {
+static void DrawPiecesEx(sprite_t **sprite, uint16_t *sprite_i, uint16_t x, uint16_t y, uint16_t base_tile, const tilebank_t *bank, uint8_t palette_group, bool x_flip, bool y_flip, bool two_p, const uint8_t *piece, unsigned count, bool s3, int cull_w) {
 	while (count-- > 0) {
 		//Don't overflow the sprite buffer
 		if (*sprite_i >= BUFFER_SPRITES)
@@ -75,7 +75,8 @@ static void DrawPiecesEx(sprite_t **sprite, uint8_t *sprite_i, uint16_t x, uint1
 		//Write sprite
 		sprite_t *out = (*sprite)++;
 		out->y = y_flip ? (uint16_t)(y - map_y - piece_height) : (uint16_t)(y + map_y);
-		out->size_link = (uint16_t)(((two_p ? sprite_sizes_2p[map_size & 0xF] : map_size) << 8) | ++(*sprite_i));
+		out->link = ++(*sprite_i);
+		out->size_link = (uint16_t)(((two_p ? sprite_sizes_2p[map_size & 0xF] : map_size) << 8) | (out->link & 0x7F));
 		uint16_t tile = map_tile + base_tile;
 		if (x_flip)
 			tile ^= TILE_X_FLIP_AND;
@@ -101,22 +102,22 @@ static void DrawPiecesEx(sprite_t **sprite, uint8_t *sprite_i, uint16_t x, uint1
 #define DrawPieces(sprite, sprite_i, x, y, base_tile, bank, palette_group, x_flip, y_flip, two_p, piece, count) \
 	DrawPiecesEx(sprite, sprite_i, x, y, base_tile, bank, palette_group, x_flip, y_flip, two_p, piece, count, false, 0)
 
-void BuildSpr_Normal(sprite_t **sprite, uint8_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *mappings, uint8_t pieces) {
+void BuildSpr_Normal(sprite_t **sprite, uint16_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *mappings, uint8_t pieces) {
 	DrawPieces(sprite, sprite_i, x, y, tile, NULL, 0, false, false, false, mappings, (unsigned)pieces + 1);
 }
 
-void BuildSpr_NormalS3(sprite_t **sprite, uint8_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *mappings, uint8_t pieces) {
+void BuildSpr_NormalS3(sprite_t **sprite, uint16_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *mappings, uint8_t pieces) {
 	DrawPiecesEx(sprite, sprite_i, x, y, tile, NULL, 0, false, false, false, mappings, (unsigned)pieces + 1, true, 0);
 }
 
 // Draws `count` Sonic 3 pieces with their origin at (x, y) in sprite coordinates, each piece culled singly against a view `cull_w` wide (the ring handler's sprites)
-void BuildSpr_PiecesS3(sprite_t **sprite, uint8_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *pieces, unsigned count, int cull_w) {
+void BuildSpr_PiecesS3(sprite_t **sprite, uint16_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *pieces, unsigned count, int cull_w) {
 	DrawPiecesEx(sprite, sprite_i, x, y, tile, NULL, 0, false, false, false, pieces, count, true, cull_w);
 }
 
 // Render_Sprites for the Sonic 3 objects (Sst.h) of one draw queue (sonic3k.asm line 36348): the same culling and the same pieces, in the sprite pipeline's table. A level object is placed against the foreground camera, other
 // positions are sprite coordinates already; a multi-draw object has a main sprite (frame 0: none) and its children, each piece culled singly.
-void SstRenderQueue(int queue, sprite_t **sprite, uint8_t *sprite_i, const SpriteView *view, int16_t top, int view_w, bool clear_on_screen) {
+void SstRenderQueue(int queue, sprite_t **sprite, uint16_t *sprite_i, const SpriteView *view, int16_t top, int view_w, bool clear_on_screen) {
 	const SpriteLayer *layer = &view->layer[1];
 	const int16_t cam_x = layer->x ? *layer->x : 0, cam_y = layer->y ? *layer->y : 0;
 	const int16_t y_base = (int16_t)(top - SPRITE_TOP_1P);
@@ -209,7 +210,7 @@ void SstRenderQueue(int queue, sprite_t **sprite, uint8_t *sprite_i, const Sprit
 
 // One pass over the queued objects for one view: `top` is where the view's top is in sprite coordinates, `view_w` how wide it is (the cull checks use it). The first pass clears each object's on-screen flag; a second one
 // only adds to it, so an object is on screen if it is in either view.
-static void BuildPass(sprite_t **sprite, uint8_t *sprite_i, const SpriteView *view, int16_t top, bool clear_on_screen, int view_w) {
+static void BuildPass(sprite_t **sprite, uint16_t *sprite_i, const SpriteView *view, int16_t top, bool clear_on_screen, int view_w) {
 	// The front queue first, then the level's rings, then the others (Render_Sprites: the HUD, the rings, then the queues; the HUD is an object of the front queue here, and it is in front of everything,
 	// the rings of the level too: the VDP puts what is first in its table on top)
 	SstRenderQueue(0, sprite, sprite_i, view, top, view_w, clear_on_screen);
@@ -219,17 +220,19 @@ static void BuildPass(sprite_t **sprite, uint8_t *sprite_i, const SpriteView *vi
 }
 
 // Ends a sprite list. If the table is full, the last entry's link is cleared; otherwise the next entry is zeroed (a terminator)
-static void EndSpriteList(sprite_t *sprite, uint8_t sprite_i) {
+static void EndSpriteList(sprite_t *sprite, uint16_t sprite_i) {
 	if (sprite_i >= BUFFER_SPRITES) {
 		sprite[-1].size_link &= 0xFF00; //Clear link byte
+		sprite[-1].link = 0;
 	} else {
 		sprite->y = 0;
 		sprite->size_link = 0;
+		sprite->link = 0;
 	}
 }
 
-void BuildSprites(uint8_t *sprite_io) {
-	uint8_t sprite_i = 0;
+void BuildSprites(uint16_t *sprite_io) {
+	uint16_t sprite_i = 0;
 
 	if (sprite_split_screen == SPRITE_SPLIT_NONE) {
 		sprite_t *sprite = screen1p.sprite_table;

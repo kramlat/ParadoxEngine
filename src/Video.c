@@ -84,7 +84,7 @@ void Video_SelectResolution(int mode) {
 	SetPictureSize(mode);
 }
 
-uint8_t sprite_count;
+uint16_t sprite_count;
 
 uint8_t hbla_pal;
 int16_t hbla_pos;

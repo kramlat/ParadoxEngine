@@ -129,7 +129,7 @@ int Rings_Collide(int16_t x, int16_t y, uint8_t y_radius) {
     return collected;
 }
 
-void Rings_Render(sprite_t **sprite, uint8_t *sprite_i, const SpriteView *view, int16_t top, int view_w) {
+void Rings_Render(sprite_t **sprite, uint16_t *sprite_i, const SpriteView *view, int16_t top, int view_w) {
     if ((ring_count == 0 && !ghost.on) || ring_mappings == NULL)
         return;
     const SpriteLayer *layer = &view->layer[1];

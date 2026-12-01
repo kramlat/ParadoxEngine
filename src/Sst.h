@@ -155,4 +155,4 @@ void Sst_AnimateFlips(Sst *obj, const uint8_t *table);
 void Sst_AnimateIrregular(Sst *obj, const uint8_t *table);
 
 /// Render_Sprites for one draw queue of the Sonic 3 objects, into the sprite table (Sprites.c: BuildSprites calls it for each queue of each view, and empties the queues; `clear_on_screen` is for the first view: the on-screen flag then says whether the object was in either)
-void SstRenderQueue(int queue, sprite_t **sprite, uint8_t *sprite_i, const SpriteView *view, int16_t top, int view_w, bool clear_on_screen);
+void SstRenderQueue(int queue, sprite_t **sprite, uint16_t *sprite_i, const SpriteView *view, int16_t top, int view_w, bool clear_on_screen);

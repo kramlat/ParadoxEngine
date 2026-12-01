@@ -43,7 +43,7 @@ void Rings_Update(void);
 int Rings_Collide(int16_t x, int16_t y, uint8_t y_radius);
 
 /// Render_Rings: the sprites of the rings in range of a view (the layer pointers of `view`, the same arguments as the objects' queues get: Sonic 3 pieces are put in `sprite`)
-void Rings_Render(sprite_t **sprite, uint8_t *sprite_i, const SpriteView *view, int16_t top, int view_w);
+void Rings_Render(sprite_t **sprite, uint16_t *sprite_i, const SpriteView *view, int16_t top, int view_w);
 
 /// The state, for the tests and the debug viewers
 int Rings_Count(void); ///< the layout's rings

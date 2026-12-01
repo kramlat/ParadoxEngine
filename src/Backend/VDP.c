@@ -249,7 +249,7 @@ void VDP_SetSplitScreen(VDPSplitMode mode) {
 // deliberate accuracy trade-off for this PC port, not a bug fix. Kept in
 // sync with BUFFER_SPRITES since a single scanline can never legitimately
 // need more sprites than the whole-frame total.
-#define SCANLINE_SPRITES 0x78 // keep in sync with Video.h's BUFFER_SPRITES -- see that constant's own comment
+#define SCANLINE_SPRITES 0x100 // the most sprites (and tiles of them) a line draws: not the hardware's 20 and 40, as the table is not its 80
 
 // Big enough for the largest picture (the real size is chosen at run time, see Video.h); rows are SCREEN_PITCH apart.
 #define SCREEN_MAX_PITCH (SCREEN_MAX_WIDTH + (VDP_INTERNAL_PAD * 2))
@@ -267,7 +267,7 @@ static uint32_t (*vdp_draw_pal)[16] = vdp_screen_pal; // the palette the row bei
 // One entry per output line (the second view's lines follow the first's, whichever way the views are laid out)
 static struct VDP_SpriteCache {
 	const sprite_t *sprite[SCANLINE_SPRITES];
-	uint8_t pushind;
+	uint16_t pushind;
 	uint16_t pixels;
 } vdp_sprite_cache[SCREEN_MAX_HEIGHT * 2];
 
@@ -832,7 +832,7 @@ static inline void VDP_RefreshPalette(void) {
 // Fills `cache` (one entry per line of a view, `rows` of them) with the sprites each line shows, from a sprite table: the dedicated buffer if there is one,
 // the VDP's own table in VRAM otherwise.
 static void VDP_BuildSpriteCache(struct VDP_SpriteCache *cache, int rows, const sprite_t *table, int ybase, bool double_cells) {
-	for (uint8_t i = 0;;) {
+	for (uint16_t i = 0;;) {
 		//Get sprite values -- from the dedicated external buffer if one's
 		//been registered (see VDP_SetSpriteBuffer), otherwise fall back to
 		//the real-hardware-accurate VRAM location for anything that doesn't
@@ -844,7 +844,7 @@ static void VDP_BuildSpriteCache(struct VDP_SpriteCache *cache, int rows, const 
 		uint16_t sprite_sl = sprite->size_link;
 		uint8_t sprite_width = (sprite_sl & SPRITE_SL_W_AND) >> SPRITE_SL_W_SHIFT;
 		uint8_t sprite_height = (sprite_sl & SPRITE_SL_H_AND) >> SPRITE_SL_H_SHIFT;
-		uint8_t sprite_link = (sprite_sl & SPRITE_SL_L_AND) >> SPRITE_SL_L_SHIFT;
+		const uint16_t sprite_link = sprite->link;
 
 		//Get sprite bounding area
 		int top = sprite_y - ybase;
@@ -1250,7 +1250,7 @@ uint32_t VDP_PeekColour(int pal, int index) {
 
 int VDP_PeekSprites(VdpSpritePeek *out, int max) {
 	int n = 0;
-	uint8_t i = 0;
+	uint16_t i = 0;
 	while (n < max) {
 		if (screen1p.sprites == NULL)
 			break;
@@ -1258,7 +1258,7 @@ int VDP_PeekSprites(VdpSpritePeek *out, int max) {
 		uint16_t sl = sprite->size_link;
 		VdpSpritePeek *e = &out[n++];
 		e->index = i;
-		e->link = (sl & SPRITE_SL_L_AND) >> SPRITE_SL_L_SHIFT;
+		e->link = sprite->link;
 		e->y = (int16_t)((sprite->y & SPRITE_Y_AND) - 128);
 		e->x = (int16_t)((sprite->x & SPRITE_X_AND) - 128);
 		e->width = ((sl & SPRITE_SL_W_AND) >> SPRITE_SL_W_SHIFT) + 1;

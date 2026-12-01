@@ -19,9 +19,9 @@
 /// Runs the frame's objects (Sst_ProcessPlayers, Sst_Process: the characters first, then the rest; Sst.h) after the level editor's cursor has been kept up to date
 void ExecuteObjects(void);
 
-void BuildSpr_Normal(sprite_t **sprite, uint8_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *mappings, uint8_t pieces);
+void BuildSpr_Normal(sprite_t **sprite, uint16_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *mappings, uint8_t pieces);
 /// the same for mappings in the format of Sonic 3 & Knuckles (6-byte pieces)
-void BuildSpr_NormalS3(sprite_t **sprite, uint8_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *mappings, uint8_t pieces);
-void BuildSpr_PiecesS3(sprite_t **sprite, uint8_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *pieces, unsigned count, int cull_w);
+void BuildSpr_NormalS3(sprite_t **sprite, uint16_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *mappings, uint8_t pieces);
+void BuildSpr_PiecesS3(sprite_t **sprite, uint16_t *sprite_i, uint16_t x, uint16_t y, uint16_t tile, const uint8_t *pieces, unsigned count, int cull_w);
 /// Turns the frame's draw queues (Sst_Draw) into the VDP's sprite table(s)
-void BuildSprites(uint8_t *sprite_io);
+void BuildSprites(uint16_t *sprite_io);

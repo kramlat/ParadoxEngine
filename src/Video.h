@@ -12,24 +12,15 @@
 /// gameplay physics/logic, only rendering, and this is a PC port with no
 /// actual VDP to constrain it.
 ///
-/// sprite_buffer no longer shares address space with anything else in VRAM
-/// (VDP_SetSpriteBuffer registers it as its own dedicated buffer -- see
-/// Backend/VDP.h's own comment on that function, and Video.c's
-/// VDPSetupGame), so the old VRAM_SPRITES/HUD_Lives collision that capped
-/// this at 116 no longer applies. The real remaining ceiling is the sprite
-/// entry's own link field (SPRITE_SL_L_AND, Backend/VDP.h), which is only 7
-/// bits wide (matching real hardware's actual sprite attribute table
-/// format) -- values at or past 128 there wrap around and get misread by
-/// VDP_Render as the list terminator or the wrong sprite entirely. 0x78
-/// (120) stays comfortably under that wall, and is already far more than
-/// any real level scene needs (a busy scene was measured well under 50
-/// total this session).
+/// The sprite table is a struct of its own (VDP_SetSpriteBuffer registers it as a dedicated buffer; Video.c's VDPSetupGame), not the hardware's 80 entries in video memory with a 7-bit link, so it is not held to
+/// them: a viewport's table holds VIEWPORT_SPRITES, each entry's link is a word of its own (`link`), and the line limits of the hardware are not emulated. (The table used to be 120: the Hidden Palace waterfalls and
+/// a block of one-tile pieces used it up and the block lost its lower rows.)
 #define BUFFER_SPRITES VIEWPORT_SPRITES
 
 /// Video globals
 extern uint8_t vbla_routine;
 
-extern uint8_t sprite_count;
+extern uint16_t sprite_count;
 
 extern uint8_t hbla_pal;
 extern int16_t hbla_pos; ///< Last scanline actually drawn by VDP_Render (rendering progress)

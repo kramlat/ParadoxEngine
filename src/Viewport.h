@@ -36,14 +36,15 @@ typedef struct {
 /// A sprite table entry (the Genesis' four words: y, size and link, tile, x) and the bank its tile's patterns are in (as a name table entry names its tile: TileBank.h)
 typedef struct {
 	uint16_t y;
-	uint16_t size_link;
+	uint16_t size_link; ///< its size in bits 8-11 and, in the low bits, the hardware's 7-bit link (wrapped: kept for what reads the format); `link` is the real one
 	uint16_t pattern; ///< the first pattern of its tile (TileBank.h)
 	uint16_t x;
 	uint16_t attr; ///< its flags, palette line and bank (as a name table entry's second word)
 	uint16_t generation; ///< the bank's generation, as a name table entry's third word
+	uint16_t link;      ///< the next sprite of the chain (0 ends it): a table is not held to the hardware's 80 sprites or 7 bits of link (the last, so that a table written entry by entry in the order above still reads)
 } sprite_t;
 
-#define VIEWPORT_SPRITES 0x78 // how many sprites a viewport's table holds (see Video.h's BUFFER_SPRITES for why this is more than the Genesis' 80)
+#define VIEWPORT_SPRITES 0x400 // how many sprites a viewport's table holds: the table is a struct, not the hardware's 80 in video memory (see Video.h's BUFFER_SPRITES)
 
 typedef struct {
 	uint16_t width, height; ///< the viewport's picture size in pixels (the whole picture's, or half of it in a split screen)
