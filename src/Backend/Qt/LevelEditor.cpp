@@ -233,7 +233,7 @@ void StartEditing() {
 	TerrainEditor::Reset();
 	Editor_Apply();
 	RebuildTables();
-	SetMessage("Editing. Left click places, drag moves, right click deletes. Gamepad: B places, A erases what is under the cursor, X and Y change the object, right stick the subtype, LT flips it upside down, RT turns it.");
+	SetMessage("Editing. Left click places, drag moves, right click deletes. Gamepad: B places, A erases what is under the cursor, X and Y change the object, right stick the subtype, LT flips it upside down, RT turns it, Select switches between objects and rings.");
 }
 
 // Closes the editor: asks about what was not saved, hands the level back to the game's own data (Editor_Close) and starts the game over at the Sega screen. False when the user cancels.
@@ -860,7 +860,7 @@ void DrawOverlay(QPainter *p, const QRectF &dest, double scale) {
 		lines << QString("Click places %1 rings %2").arg(w.ring_count->value()).arg(w.vertical->isChecked() ? "down" : "across");
 	else
 		lines << QString("Click places $%1 %2  %3").arg(HexText(PickedId(), 2), ObjectLabel(PickedId()), SubtypeText(PickedId(), w.subtype->value()));
-	lines << QString("Pad  B place  A erase  X/Y object  RS subtype  LT y-flip  RT x-flip");
+	lines << QString("Pad  B place  A erase  X/Y object  RS subtype  LT y-flip  RT x-flip  Select objects/rings");
 	QFont mono("monospace");
 	mono.setStyleHint(QFont::Monospace);
 	mono.setPixelSize(qMax(10, int(6 * scale)));
@@ -884,9 +884,14 @@ void DrawOverlay(QPainter *p, const QRectF &dest, double scale) {
 
 // Object placement mode on the pad (EditorLive.h: C places, A and Y step through the list, the right stick the subtype, B deletes): what debug mode does, with the editor's full list of objects instead of the zone's debug list
 void PadActions() {
-	const uint8_t actions = Editor_TakePadActions();
+	const uint16_t actions = Editor_TakePadActions();
 	if (actions == 0 || !Editing())
 		return;
+	if (actions & EDITOR_PAD_TOGGLE) { // (Select: the other kind of thing; the tab says what the clicks place, and moves with it)
+		w.tabs->setCurrentIndex(w.place_objects->isChecked() ? 1 : 0);
+		SetMessage(w.place_rings->isChecked() ? "Placing rings." : "Placing objects.");
+		return;
+	}
 	EditorLevel &level = editor_session.level;
 	const bool objects = w.place_objects->isChecked();
 	int cx, cy;

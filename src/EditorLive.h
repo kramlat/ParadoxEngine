@@ -58,7 +58,8 @@ void Editor_Hold(void);
 #define EDITOR_PAD_DELETE     (1 << 5) ///< B (the gamepad's A): delete the object (or ring) under the cursor, and nothing when there is none
 #define EDITOR_PAD_VFLIP      (1 << 6) ///< left trigger (-): turn the chosen object upside down, if it takes it
 #define EDITOR_PAD_HFLIP      (1 << 7) ///< right trigger (=): turn it to face the other way, if it takes it
-uint8_t Editor_TakePadActions(void);
+#define EDITOR_PAD_TOGGLE     (1 << 8) ///< Select (Tab): switch between placing objects and placing rings
+uint16_t Editor_TakePadActions(void);
 int Editor_LevelBottom(void); ///< the lowest Y the cursor goes to: the level's own height (at least $7FF)
 /// The camera follows the cursor, not the player: around the game's camera scroll the cursor stands in for the first player (so nothing else sees it: the signpost, the checkpoints and the other things that wait for
 /// the player to come near are triggered by the player alone). Editor_Editing: the level is being edited, not played (the game's dynamic level events do not run then).

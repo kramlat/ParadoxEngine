@@ -38,11 +38,12 @@ static void WriteLive(void) {
 }
 
 static int cursor_x, cursor_y;
-static uint8_t pad_before, ext_before, pad_actions;
+static uint8_t pad_before, ext_before;
+static uint16_t pad_actions;
 static int move_speed;
 
-uint8_t Editor_TakePadActions(void) {
-    const uint8_t actions = pad_actions;
+uint16_t Editor_TakePadActions(void) {
+    const uint16_t actions = pad_actions;
     pad_actions = 0;
     return actions;
 }
@@ -239,6 +240,7 @@ void Editor_Hold(void) {
     if (pressed & JPAD_B) pad_actions |= EDITOR_PAD_DELETE;
     if (ext_pressed & JPAD_EXT_Y) pad_actions |= EDITOR_PAD_PREVIOUS;
     else if (pressed & JPAD_A) pad_actions |= EDITOR_PAD_NEXT;
+    if (ext_pressed & JPAD_EXT_SELECT) pad_actions |= EDITOR_PAD_TOGGLE;
     if (ext_pressed & JPAD_EXT_VFLIP) pad_actions |= EDITOR_PAD_VFLIP;
     if (ext_pressed & JPAD_EXT_HFLIP) pad_actions |= EDITOR_PAD_HFLIP;
     if (ext_pressed & JPAD_EXT_SUBTYPE_DEC) pad_actions |= EDITOR_PAD_SUBTYPE_DEC;

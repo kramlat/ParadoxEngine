@@ -31,6 +31,12 @@
 // The level editor's object flips: the left trigger flips the object upside down, the right trigger turns it to face the other way (- and = on the keyboard)
 #define JPAD_EXT_VFLIP (1 << 3)
 #define JPAD_EXT_HFLIP (1 << 4)
+// Select (the pad's Back button, Tab): in the level editor it switches between placing objects and rings (debug mode does not use it)
+#define JPAD_EXT_SELECT (1 << 5)
+
+// While debug mode's object placement is on the pad's X and Y are the placement's (next and previous item); at any other time of play they are jump buttons like A and B: each also reads as the Genesis
+// C button. The game sets this every frame (the level editor's own mode is known to the engine: EditorLive.h)
+extern bool joypad_placement_mode;
 
 //Joupad interface
 uint8_t Joypad_GetState1(void);

@@ -1,3 +1,4 @@
+#include "EditorLive.h"
 #include "SDL.h"
 #include <stdbool.h>
 #include <math.h>
@@ -167,6 +168,9 @@ static uint8_t ReadPlayer(const int (*keys)[2], const int *pads, SDL_GameControl
 			c = JPAD_C;
 		if (PadBoundOf(pads, gamepad, CTL_START))
 			start = JPAD_START;
+		// X and Y are jump buttons too (C), except where they choose items: debug mode's object placement and the level editor
+		if (!joypad_placement_mode && !Editor_Editing() && (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_X) || SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_Y)))
+			c = JPAD_C;
 	}
 	return start | a | c | b | right | left | down | up;
 }
@@ -428,6 +432,8 @@ uint8_t Input_GetExtState1(void) {
 		state |= JPAD_EXT_SUBTYPE_DEC;
 	if (key_state[SDL_SCANCODE_PERIOD] || key_state[SDL_SCANCODE_RIGHTBRACKET])
 		state |= JPAD_EXT_SUBTYPE_INC;
+	if (key_state[SDL_SCANCODE_TAB])
+		state |= JPAD_EXT_SELECT;
 	if (key_state[SDL_SCANCODE_MINUS])
 		state |= JPAD_EXT_VFLIP;
 	if (key_state[SDL_SCANCODE_EQUALS])
@@ -447,6 +453,8 @@ uint8_t Input_GetExtState1(void) {
 			state |= JPAD_EXT_SUBTYPE_DEC;
 		if (rs_right)
 			state |= JPAD_EXT_SUBTYPE_INC;
+		if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK))
+			state |= JPAD_EXT_SELECT;
 		if (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > STICK_DEADZONE)
 			state |= JPAD_EXT_VFLIP;
 		if (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > STICK_DEADZONE)

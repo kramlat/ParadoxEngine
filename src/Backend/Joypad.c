@@ -15,6 +15,8 @@ uint8_t Joypad_GetState2(void) {
 	return Input_GetState2();
 }
 
+bool joypad_placement_mode;
+
 uint8_t Joypad_GetExtState1(void) {
 	return Input_GetExtState1();
 }
