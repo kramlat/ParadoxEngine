@@ -762,6 +762,10 @@ void QtHost_PumpEvents(void) {
 				if (editor_frame == start + 5)
 					LevelEditor::PickObject(id, sub);
 			}
+			if (const char *tab = getenv("SONIC_QT_EDITOR_TAB")) { // the tab (0 objects, 1 rings) the editor is switched to 15 frames after its click, so that the cursor shows no object
+				if (editor_frame == start + 15)
+					LevelEditor::SelectTab(atoi(tab));
+			}
 			if (editor_frame == start + 10 && a.size() >= 2) {
 				LevelEditor::Mouse(0, Qt::LeftButton, a[0].toInt(), a[1].toInt());
 				LevelEditor::Mouse(2, Qt::LeftButton, a[0].toInt(), a[1].toInt());

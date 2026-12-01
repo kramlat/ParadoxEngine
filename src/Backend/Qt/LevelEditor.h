@@ -26,6 +26,7 @@ void DrawOverlay(QPainter *p, const QRectF &dest, double scale);
 void TogglePlaytest();               // what the Playtest button does (the automated check's)
 bool CloseNow();                     // closes the editor as its window's button does (the automated check's)
 void SelectObjectRow(int row);       // selects a row of the objects' table (the automated check's)
+void SelectTab(int index); // 0 objects, 1 rings: what the clicks place (the automated check's)
 void PickObject(int id, int subtype); // chooses the object (and subtype) the clicks place (the automated check's)
 bool SaveNow();                      // writes the level's files to the output folder (what the Save button does)
 void GrabTabs(const QString &prefix); // saves a picture of the window with each of its tabs in front, as <prefix>-tab<n>.png, and leaves the first in front (the automated check's: it edits nothing)

@@ -677,6 +677,11 @@ void SelectObjectRow(int row) {
 		w.objects->selectRow(row);
 }
 
+void SelectTab(int index) {
+	if (IsOpen())
+		w.tabs->setCurrentIndex(index);
+}
+
 void PickObject(int id, int subtype) {
 	if (!IsOpen())
 		return;
