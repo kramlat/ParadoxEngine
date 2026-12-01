@@ -163,7 +163,7 @@ static uint8_t ReadPlayer(const int (*keys)[2], const int *pads, SDL_GameControl
 		if (PadBoundOf(pads, gamepad, CTL_START))
 			start = JPAD_START;
 		// The pad is read by its own letters: A is the Genesis A, B is B (the screens that tell them apart, the level select among them, work), and X and Y are both C, so that all four jump. In debug mode's object
-		// placement and the level editor X and Y are the item buttons instead (JPAD_EXT_X and JPAD_EXT_Y); A and B are the same there (A erases or enters and leaves, B places)
+		// placement and the level editor X and Y are the item buttons instead (JPAD_EXT_X and JPAD_EXT_Y); A and B are the same there (B erases or enters and leaves, A places)
 		a |= SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_A) ? JPAD_A : 0;
 		b |= SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_B) ? JPAD_B : 0;
 		if (!joypad_placement_mode && !Editor_Editing() && (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_X) || SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_Y)))
