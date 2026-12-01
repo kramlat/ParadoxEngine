@@ -374,18 +374,21 @@ bool Editor_WaterPaletteInUse(void) {
     return false;
 }
 
-// The water palette made from the dry one the way the sheets' underwater version was: the reds taken down, the blues kept, a blue cast on the greys (a 3x3 mix of the three channels, 3 bits each)
-void Editor_WaterFromDry(void) {
-    static const float m[3][3] = { { 0.30f, 0.05f, 0.00f }, { 0.10f, 0.50f, 0.10f }, { 0.10f, 0.25f, 0.75f } };
+// The water palette made from the dry one with a tint (the colour the water takes, 0 to 255 each): each colour is dimmed (the reds most) and mixed with its own brightness in the tint's colour, so the greys of the level take the tint and the colours that match it stay strong
+void Editor_WaterFromDry(int tint_r, int tint_g, int tint_b) {
+    static const float dim[3] = { 0.35f, 0.65f, 0.85f };
+    const float tint[3] = { tint_r / 255.0f, tint_g / 255.0f, tint_b / 255.0f };
     for (int line = 0; line < 4; line++)
         for (int i = 0; i < 16; i++) {
             const uint16_t w = colour_set[line][i] ? colour[line][i] : dry_palette_dup[line][i];
             const float in[3] = { (float)((w >> 1) & 7), (float)((w >> 5) & 7), (float)((w >> 9) & 7) };
+            const float luma = 0.30f * in[0] + 0.59f * in[1] + 0.11f * in[2];
             int out[3];
             for (int c = 0; c < 3; c++) {
-                float v = m[c][0] * in[0] + m[c][1] * in[1] + m[c][2] * in[2];
+                float v = 0.4f * in[c] * dim[c] + 0.6f * luma * tint[c] * 1.4f;
                 out[c] = (int)(v + 0.5f);
                 if (out[c] > 7) out[c] = 7;
+                if (out[c] < 0) out[c] = 0;
             }
             wet_colour[line][i] = (uint16_t)((out[0] << 1) | (out[1] << 5) | (out[2] << 9));
             wet_colour_set[line][i] = true;

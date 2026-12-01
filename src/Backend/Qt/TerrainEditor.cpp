@@ -14,6 +14,7 @@ extern "C" {
 }
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QLineEdit>
@@ -861,9 +862,26 @@ public:
 		water = new QCheckBox("Water palette", this);
 		water->setToolTip("Edit the palette the level has under water (the lines below the water line): the panes show the level under water while this is ticked");
 		water_row->addWidget(water);
+		auto *tint_button = new QPushButton("Tint colour", this);
+		tint_button->setToolTip("The colour the water takes when it is made from the dry palette (a sea blue by default; a green makes a murky one)");
+		water_row->addWidget(tint_button);
 		auto *from_dry = new QPushButton("Start from the dry palette", this);
-		from_dry->setToolTip("Fills the water palette from the dry one: the reds taken down, the blues kept, a blue cast on the greys. A start to draw over.");
+		from_dry->setToolTip("Fills the water palette from the dry one: everything dimmed (the reds most) and tinted with the tint colour. A start to draw over.");
 		water_row->addWidget(from_dry);
+		// (the picker's colour is snapped to what the Mega Drive can show: three bits a channel, $0BGR; the swatch and the button's text show the snapped colour)
+		static QColor tint = Colour(uint16_t((2 << 1) | (4 << 5) | (7 << 9)));
+		auto paint_tint = [tint_button]() {
+			tint_button->setText(QString("Tint colour $%1").arg(uint(((tint.red() * 7 + 127) / 255) << 1 | ((tint.green() * 7 + 127) / 255) << 5 | ((tint.blue() * 7 + 127) / 255) << 9), 4, 16, QChar('0')).toUpper());
+			tint_button->setStyleSheet(QString("QPushButton { border-left: 18px solid %1; }").arg(tint.name()));
+		};
+		paint_tint();
+		connect(tint_button, &QPushButton::clicked, this, [this, paint_tint]() {
+			const QColor picked = QColorDialog::getColor(tint, this, "Water tint");
+			if (picked.isValid()) {
+				tint = Colour(uint16_t(((picked.red() * 7 + 127) / 255) << 1 | ((picked.green() * 7 + 127) / 255) << 5 | ((picked.blue() * 7 + 127) / 255) << 9)); // (snapped to the Mega Drive's steps)
+				paint_tint();
+			}
+		});
 		water_row->addStretch();
 		layout->addLayout(water_row);
 		connect(water, &QCheckBox::toggled, this, [this](bool on) {
@@ -876,7 +894,7 @@ public:
 		connect(from_dry, &QPushButton::clicked, this, [this]() {
 			if (QMessageBox::question(this, "Water palette", "Replace the water palette (all four lines) with one made from the dry palette?") != QMessageBox::Yes)
 				return;
-			Editor_WaterFromDry();
+			Editor_WaterFromDry(tint.red(), tint.green(), tint.blue());
 			water->setChecked(true);
 			InvalidateThumbs();
 			s.dirty = true;
