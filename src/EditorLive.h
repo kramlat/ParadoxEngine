@@ -116,7 +116,7 @@ void Editor_RedrawLevel(void);
 /// Which flips the chosen object takes (what its own first runs leave of them): false for an object that ignores them, or while there is none
 void Editor_GhostFlips(bool *x_flip_ok, bool *y_flip_ok);
 void Editor_SetGhost(bool on, bool ring, int id, int subtype, bool x_flip, bool y_flip, int ring_count, bool ring_vertical);
-/// While the level is edited the camera looks with the cursor in the middle of the picture: after the game's own scroll, this moves the camera (x, y in pixels) there, kept inside the limits the scroll uses. True when it moved it.
+/// While the level is edited the camera looks with the cursor in the middle of the picture: after the game's own scroll, this moves the camera (x, y in pixels) there, kept inside the level's left and right limits and the layout's own bottom. True when it moved it.
 bool Editor_CentreCamera(int16_t *camera_x, int16_t *camera_y, int min_x, int max_x, int min_y, int max_y);
 
 /// The palette: a colour as the Mega Drive has it ($0BGR, 3 bits each, the low bit of each unused). A colour the editor sets is kept as set (the game's cycles and fades do not take it back) until the editor closes.

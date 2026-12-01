@@ -64,10 +64,13 @@ void Editor_SetCursor(int x, int y) {
 bool Editor_CentreCamera(int16_t *camera_x, int16_t *camera_y, int min_x, int max_x, int min_y, int max_y) {
     if (!Editor_Editing())
         return false;
-    // (across, the camera is not held to the level's edges: the cursor is in the middle of the picture even at the level's first column, where the picture shows the level wrapped round beside it)
-    (void)min_x; (void)max_x;
+    (void)max_y;
     int tx = cursor_x - screen_width / 2, ty = cursor_y - screen_height / 2;
-    if (ty > max_y) ty = max_y;
+    if (tx > max_x) tx = max_x;
+    if (tx < min_x) tx = min_x;
+    // (down, the camera goes as far as the layout does, as debug mode does: the level's own bottom limit may be $7xx and the layout taller)
+    const int bottom = Editor_LevelBottom() + 1 - screen_height;
+    if (ty > bottom) ty = bottom;
     if (ty < min_y) ty = min_y;
     *camera_x = (int16_t)tx;
     *camera_y = (int16_t)ty;
