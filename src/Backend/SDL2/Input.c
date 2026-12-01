@@ -160,17 +160,14 @@ static uint8_t ReadPlayer(const int (*keys)[2], const int *pads, SDL_GameControl
 			down = JPAD_DOWN;
 		if (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_DPAD_UP) || stick_up)
 			up = JPAD_UP;
-		if (PadBoundOf(pads, gamepad, CTL_A))
-			a = JPAD_A;
-		if (PadBoundOf(pads, gamepad, CTL_B))
-			b = JPAD_B;
-		if (PadBoundOf(pads, gamepad, CTL_C))
-			c = JPAD_C;
 		if (PadBoundOf(pads, gamepad, CTL_START))
 			start = JPAD_START;
-		// X and Y are jump buttons too (C), except where they choose items: debug mode's object placement and the level editor
+		// The pad is read by its own letters: A is the Genesis A, B is B (the screens that tell them apart, the level select among them, work), and X and Y are both C, so that all four jump. In debug mode's object
+		// placement and the level editor X and Y are the item buttons instead (JPAD_EXT_X and JPAD_EXT_Y); A and B are the same there (A erases or enters and leaves, B places)
+		a |= SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_A) ? JPAD_A : 0;
+		b |= SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_B) ? JPAD_B : 0;
 		if (!joypad_placement_mode && !Editor_Editing() && (SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_X) || SDL_GameControllerGetButton(gamepad, SDL_CONTROLLER_BUTTON_Y)))
-			c = JPAD_C;
+			c |= JPAD_C;
 	}
 	return start | a | c | b | right | left | down | up;
 }
@@ -434,6 +431,8 @@ uint8_t Input_GetExtState1(void) {
 		state |= JPAD_EXT_SUBTYPE_INC;
 	if (key_state[SDL_SCANCODE_TAB])
 		state |= JPAD_EXT_SELECT;
+	if (key_state[SDL_SCANCODE_APOSTROPHE])
+		state |= JPAD_EXT_X;
 	if (key_state[SDL_SCANCODE_MINUS])
 		state |= JPAD_EXT_VFLIP;
 	if (key_state[SDL_SCANCODE_EQUALS])
@@ -442,6 +441,8 @@ uint8_t Input_GetExtState1(void) {
 	if (pad && SDL_GameControllerGetAttached(pad)) {
 		if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_Y))
 			state |= JPAD_EXT_Y;
+		if ((joypad_placement_mode || Editor_Editing()) && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_X))
+			state |= JPAD_EXT_X;
 		// Right stick specifically -- left stick already drives Genesis
 		// D-pad movement (see Input_GetState1 above), so this is the one
 		// analog input on a modern pad with no Genesis-era meaning yet.

@@ -236,10 +236,10 @@ void Editor_Hold(void) {
     const uint8_t ext_pressed = (uint8_t)(ext & ~ext_before);
     pad_before = pad;
     ext_before = ext;
-    if (pressed & JPAD_C) pad_actions |= EDITOR_PAD_PLACE;
-    if (pressed & JPAD_B) pad_actions |= EDITOR_PAD_DELETE;
+    if (pressed & (JPAD_B | JPAD_C)) pad_actions |= EDITOR_PAD_PLACE;
+    if (pressed & JPAD_A) pad_actions |= EDITOR_PAD_DELETE;
     if (ext_pressed & JPAD_EXT_Y) pad_actions |= EDITOR_PAD_PREVIOUS;
-    else if (pressed & JPAD_A) pad_actions |= EDITOR_PAD_NEXT;
+    else if (ext_pressed & JPAD_EXT_X) pad_actions |= EDITOR_PAD_NEXT;
     if (ext_pressed & JPAD_EXT_SELECT) pad_actions |= EDITOR_PAD_TOGGLE;
     if (ext_pressed & JPAD_EXT_VFLIP) pad_actions |= EDITOR_PAD_VFLIP;
     if (ext_pressed & JPAD_EXT_HFLIP) pad_actions |= EDITOR_PAD_HFLIP;

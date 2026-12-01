@@ -33,9 +33,11 @@
 #define JPAD_EXT_HFLIP (1 << 4)
 // Select (the pad's Back button, Tab): in the level editor it switches between placing objects and rings (debug mode does not use it)
 #define JPAD_EXT_SELECT (1 << 5)
+// The pad's X while debug placement or the level editor is on (next item; it is a jump button, the Genesis C, the rest of the time). ' on the keyboard
+#define JPAD_EXT_X (1 << 6)
 
-// While debug mode's object placement is on the pad's X and Y are the placement's (next and previous item); at any other time of play they are jump buttons like A and B: each also reads as the Genesis
-// C button. The game sets this every frame (the level editor's own mode is known to the engine: EditorLive.h)
+// While debug mode's object placement is on (or the level editor), the pad's A, B, X and Y are the placement's (erase/enter, place, next, previous item); at any other time the pad reads by its letters:
+// A is the Genesis A, B is B, and X and Y both C. The game sets this every frame (the level editor's own mode is known to the engine: EditorLive.h)
 extern bool joypad_placement_mode;
 
 //Joupad interface
