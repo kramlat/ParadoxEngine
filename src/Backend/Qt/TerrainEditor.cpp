@@ -914,7 +914,7 @@ public:
 			if (s.refresh_all)
 				s.refresh_all();
 		});
-		layout->addWidget(Note("Colour 0 of a line is the transparent one. A colour set here stays as set (palette cycles do not take it back) until the editor closes. The water palette is saved with the terrain, as <zone>Water (four lines), when the level has one or one was made here.", this));
+		layout->addWidget(Note("Double click a colour for the colour picker (its colour is taken to the nearest the Mega Drive has). Colour 0 of a line is the transparent one. A colour set here stays as set (palette cycles do not take it back) until the editor closes. The water palette is saved with the terrain, as <zone>Water (four lines), when the level has one or one was made here.", this));
 		layout->addStretch();
 		Load();
 	}
@@ -945,6 +945,25 @@ protected:
 						p.drawRect(at.adjusted(2, 2, -2, -2));
 					}
 				}
+			return true;
+		}
+		if (e->type() == QEvent::MouseButtonDblClick) { // (a double click: the colour picker, its colour taken to the nearest the Mega Drive has: three bits a channel)
+			const QPoint at = static_cast<QMouseEvent *>(e)->position().toPoint();
+			s.sel_line = qBound(0, at.y() / 26, 3);
+			s.sel_index = qBound(0, at.x() / 26, 15);
+			s.palette_line = s.sel_line;
+			s.colour = s.sel_index;
+			Load();
+			const QColor picked = QColorDialog::getColor(Colour(Editor_GetBaseColour(s.sel_line, s.sel_index)), this, "Colour");
+			if (picked.isValid()) {
+				const int r = (picked.red() * 7 + 127) / 255, g = (picked.green() * 7 + 127) / 255, b = (picked.blue() * 7 + 127) / 255;
+				Editor_SetColour(s.sel_line, s.sel_index, uint16_t((r << 1) | (g << 5) | (b << 9)));
+				InvalidateThumbs();
+				s.dirty = true;
+			}
+			Load();
+			if (s.refresh_all)
+				s.refresh_all();
 			return true;
 		}
 		if (e->type() == QEvent::MouseButtonPress) {
