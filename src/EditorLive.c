@@ -22,6 +22,10 @@ static uint8_t live_rings[EDITOR_MAX_RINGS * 4 + 4];
 static bool reload_pending;
 static uint16_t colour[4][16];
 static bool colour_set[4][16];
+// The water palette (the level's wet palette): the editor's own colours kept as the dry ones are, and whether the editor's panes show it instead of the dry one
+static uint16_t wet_colour[4][16];
+static bool wet_colour_set[4][16];
+static bool water_view;
 static bool target_set;
 static int target_zone, target_act;
 static char target_code[16];
@@ -187,6 +191,8 @@ void Editor_Close(void) {
     editor_present = false;
     editor_playtest = false;
     Game_EditorSetMode(false); // (the level is played again, from the game's own data)
+    memset(wet_colour_set, 0, sizeof(wet_colour_set));
+    water_view = false;
     memset(colour_set, 0, sizeof(colour_set)); // (what the editor set is the editor's: the level's own palette comes back)
     reload_pending = true;
 }
@@ -330,21 +336,61 @@ void Editor_RedrawLevel(void) {
 uint16_t Editor_GetColour(int line, int index) {
     line &= 3;
     index &= 15;
+    if (water_view)
+        return wet_colour_set[line][index] ? wet_colour[line][index] : wet_palette[line][index];
     return colour_set[line][index] ? colour[line][index] : dry_palette[line][index];
 }
 
 uint16_t Editor_GetBaseColour(int line, int index) {
     line &= 3;
     index &= 15;
+    if (water_view)
+        return wet_colour_set[line][index] ? wet_colour[line][index] : wet_palette_dup[line][index];
     return colour_set[line][index] ? colour[line][index] : dry_palette_dup[line][index];
 }
 
 void Editor_SetColour(int line, int index, uint16_t value) {
     line &= 3;
     index &= 15;
+    if (water_view) {
+        wet_colour[line][index] = value & 0x0EEE;
+        wet_colour_set[line][index] = true;
+        wet_palette[line][index] = wet_colour[line][index];
+        return;
+    }
     colour[line][index] = value & 0x0EEE;
     colour_set[line][index] = true;
     dry_palette[line][index] = colour[line][index];
+}
+
+void Editor_SetWaterView(bool on) { water_view = on; }
+bool Editor_WaterView(void) { return water_view; }
+
+bool Editor_WaterPaletteInUse(void) {
+    for (int line = 0; line < 4; line++)
+        for (int i = 0; i < 16; i++)
+            if (wet_colour_set[line][i] || wet_palette_dup[line][i] != 0)
+                return true;
+    return false;
+}
+
+// The water palette made from the dry one the way the sheets' underwater version was: the reds taken down, the blues kept, a blue cast on the greys (a 3x3 mix of the three channels, 3 bits each)
+void Editor_WaterFromDry(void) {
+    static const float m[3][3] = { { 0.30f, 0.05f, 0.00f }, { 0.10f, 0.50f, 0.10f }, { 0.10f, 0.25f, 0.75f } };
+    for (int line = 0; line < 4; line++)
+        for (int i = 0; i < 16; i++) {
+            const uint16_t w = colour_set[line][i] ? colour[line][i] : dry_palette_dup[line][i];
+            const float in[3] = { (float)((w >> 1) & 7), (float)((w >> 5) & 7), (float)((w >> 9) & 7) };
+            int out[3];
+            for (int c = 0; c < 3; c++) {
+                float v = m[c][0] * in[0] + m[c][1] * in[1] + m[c][2] * in[2];
+                out[c] = (int)(v + 0.5f);
+                if (out[c] > 7) out[c] = 7;
+            }
+            wet_colour[line][i] = (uint16_t)((out[0] << 1) | (out[1] << 5) | (out[2] << 9));
+            wet_colour_set[line][i] = true;
+            wet_palette[line][i] = wet_colour[line][i];
+        }
 }
 
 // (the colours the editor has set, put back every frame over what a palette cycle or a fade writes)
@@ -353,4 +399,8 @@ static void HoldColours(void) {
         for (int i = 0; i < 16; i++)
             if (colour_set[line][i])
                 dry_palette[line][i] = colour[line][i];
+    for (int line = 0; line < 4; line++)
+        for (int i = 0; i < 16; i++)
+            if (wet_colour_set[line][i])
+                wet_palette[line][i] = wet_colour[line][i];
 }

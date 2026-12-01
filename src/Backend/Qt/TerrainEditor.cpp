@@ -857,7 +857,34 @@ public:
 		row->addWidget(hex);
 		row->addStretch();
 		layout->addLayout(row);
-		layout->addWidget(Note("Colour 0 of a line is the transparent one. A colour set here stays as set (palette cycles do not take it back) until the editor closes.", this));
+		auto *water_row = new QHBoxLayout();
+		water = new QCheckBox("Water palette", this);
+		water->setToolTip("Edit the palette the level has under water (the lines below the water line): the panes show the level under water while this is ticked");
+		water_row->addWidget(water);
+		auto *from_dry = new QPushButton("Start from the dry palette", this);
+		from_dry->setToolTip("Fills the water palette from the dry one: the reds taken down, the blues kept, a blue cast on the greys. A start to draw over.");
+		water_row->addWidget(from_dry);
+		water_row->addStretch();
+		layout->addLayout(water_row);
+		connect(water, &QCheckBox::toggled, this, [this](bool on) {
+			Editor_SetWaterView(on);
+			InvalidateThumbs();
+			Load();
+			if (s.refresh_all)
+				s.refresh_all();
+		});
+		connect(from_dry, &QPushButton::clicked, this, [this]() {
+			if (QMessageBox::question(this, "Water palette", "Replace the water palette (all four lines) with one made from the dry palette?") != QMessageBox::Yes)
+				return;
+			Editor_WaterFromDry();
+			water->setChecked(true);
+			InvalidateThumbs();
+			s.dirty = true;
+			Load();
+			if (s.refresh_all)
+				s.refresh_all();
+		});
+		layout->addWidget(Note("Colour 0 of a line is the transparent one. A colour set here stays as set (palette cycles do not take it back) until the editor closes. The water palette is saved with the terrain, as <zone>Water (four lines), when the level has one or one was made here.", this));
 		layout->addStretch();
 		Load();
 	}
@@ -869,7 +896,7 @@ public:
 		spin[1]->setValue((w >> 5) & 7);
 		spin[2]->setValue((w >> 9) & 7);
 		loading = false;
-		hex->setText(QString("Line %1, colour %2: $%3").arg(s.sel_line).arg(s.sel_index).arg(w, 4, 16, QChar('0')).toUpper());
+		hex->setText(QString(Editor_WaterView() ? "Water line %1, colour %2: $%3" : "Line %1, colour %2: $%3").arg(s.sel_line).arg(s.sel_index).arg(w, 4, 16, QChar('0')).toUpper());
 		swatches->update();
 	}
 
@@ -916,6 +943,7 @@ private:
 			s.refresh_all();
 	}
 	QWidget *swatches;
+	QCheckBox *water;
 	QSpinBox *spin[3];
 	QLabel *hex;
 	bool loading = false;
@@ -1929,6 +1957,8 @@ bool Save(const QString &slot, int zone, int act, QString *message) {
 	}
 	// the palette: lines 1 to 3, as the game's resource has them (words, high byte first)
 	if (Peek_TerrainFolder(4) != nullptr && code != nullptr) {
+		const bool dry_was_water = Editor_WaterView();
+		Editor_SetWaterView(false); // (the dry file is the dry palette whatever the pane shows)
 		QByteArray palette;
 		for (int line = 1; line < 4; line++)
 			for (int i = 0; i < 16; i++) {
@@ -1936,10 +1966,28 @@ bool Save(const QString &slot, int zone, int act, QString *message) {
 				palette.append(char(w >> 8));
 				palette.append(char(w & 0xFF));
 			}
+		Editor_SetWaterView(dry_was_water);
 		const QString path = QString("%1/%2/%3").arg(slot, Peek_TerrainFolder(4), code);
 		QDir().mkpath(QFileInfo(path).absolutePath());
 		QFile file(path);
 		ok = ok && file.open(QIODevice::WriteOnly) && file.write(palette) == palette.size();
+	}
+	// the water palette: four lines (the file the zone's water palette id points at), read with the water view on whatever the pane shows
+	if (Peek_TerrainFolder(4) != nullptr && code != nullptr && Editor_WaterPaletteInUse()) {
+		const bool was_water = Editor_WaterView();
+		Editor_SetWaterView(true);
+		QByteArray wet;
+		for (int line = 0; line < 4; line++)
+			for (int i = 0; i < 16; i++) {
+				const uint16_t w = Editor_GetBaseColour(line, i);
+				wet.append(char(w >> 8));
+				wet.append(char(w & 0xFF));
+			}
+		Editor_SetWaterView(was_water);
+		const QString path = QString("%1/%2/%3Water").arg(slot, Peek_TerrainFolder(4), code);
+		QDir().mkpath(QFileInfo(path).absolutePath());
+		QFile file(path);
+		ok = ok && file.open(QIODevice::WriteOnly) && file.write(wet) == wet.size();
 	}
 	if (ok)
 		s.dirty = false;

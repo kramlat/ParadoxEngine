@@ -114,6 +114,14 @@ void Editor_SetColour(int line, int index, uint16_t colour);
 /// A colour as the level's palette has it, for the saved file: the editor's own if it set one, else the palette as it was loaded (the target of fades), not what a palette cycle has put on the screen
 uint16_t Editor_GetBaseColour(int line, int index);
 
+/// The water palette (the level's wet palette: four lines, as its file has them). While the water view is on, the three colour calls above read and write the water palette instead of the dry one, so the editor's panes show the level underwater.
+void Editor_SetWaterView(bool on);
+bool Editor_WaterView(void);
+/// True when the level has a water palette, or the editor has made one: the terrain's save writes it
+bool Editor_WaterPaletteInUse(void);
+/// Makes the water palette from the dry one (the reds down, the blues kept): a start to draw over
+void Editor_WaterFromDry(void);
+
 #ifdef __cplusplus
 }
 #endif
