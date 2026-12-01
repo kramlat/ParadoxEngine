@@ -50,12 +50,12 @@ void Editor_SetCursor(int x, int y);
 void Editor_GetCursor(int *x, int *y);
 void Editor_Hold(void);
 /// Object placement mode on the pad (the keys that stand for it): what was pressed since the last call, as EDITOR_PAD_ bits, for the window to act on with what it has chosen
-#define EDITOR_PAD_PLACE      (1 << 0) ///< C: place the chosen object (or ring) at the cursor
-#define EDITOR_PAD_NEXT       (1 << 1) ///< A: the next object in the list
-#define EDITOR_PAD_PREVIOUS   (1 << 2) ///< Y: the one before
+#define EDITOR_PAD_PLACE      (1 << 0) ///< C (the gamepad's B): place the chosen object (or ring) at the cursor
+#define EDITOR_PAD_NEXT       (1 << 1) ///< A (the gamepad's X): the next object in the list
+#define EDITOR_PAD_PREVIOUS   (1 << 2) ///< Y (the gamepad's Y): the one before
 #define EDITOR_PAD_SUBTYPE_DEC (1 << 3) ///< right stick left, [
 #define EDITOR_PAD_SUBTYPE_INC (1 << 4) ///< right stick right, ]
-#define EDITOR_PAD_DELETE     (1 << 5) ///< B: delete the object (or ring) under the cursor, and nothing when there is none
+#define EDITOR_PAD_DELETE     (1 << 5) ///< B (the gamepad's A): delete the object (or ring) under the cursor, and nothing when there is none
 #define EDITOR_PAD_VFLIP      (1 << 6) ///< left trigger (-): turn the chosen object upside down, if it takes it
 #define EDITOR_PAD_HFLIP      (1 << 7) ///< right trigger (=): turn it to face the other way, if it takes it
 uint8_t Editor_TakePadActions(void);

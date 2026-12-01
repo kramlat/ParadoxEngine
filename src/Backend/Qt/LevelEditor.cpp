@@ -233,7 +233,7 @@ void StartEditing() {
 	TerrainEditor::Reset();
 	Editor_Apply();
 	RebuildTables();
-	SetMessage("Editing. Left click places, drag moves, right click deletes.");
+	SetMessage("Editing. Left click places, drag moves, right click deletes. Gamepad: B places, A erases what is under the cursor, X and Y change the object, right stick the subtype, LT flips it upside down, RT turns it.");
 }
 
 // Closes the editor: asks about what was not saved, hands the level back to the game's own data (Editor_Close) and starts the game over at the Sega screen. False when the user cancels.
@@ -860,6 +860,7 @@ void DrawOverlay(QPainter *p, const QRectF &dest, double scale) {
 		lines << QString("Click places %1 rings %2").arg(w.ring_count->value()).arg(w.vertical->isChecked() ? "down" : "across");
 	else
 		lines << QString("Click places $%1 %2  %3").arg(HexText(PickedId(), 2), ObjectLabel(PickedId()), SubtypeText(PickedId(), w.subtype->value()));
+	lines << QString("Pad  B place  A erase  X/Y object  RS subtype  LT y-flip  RT x-flip");
 	QFont mono("monospace");
 	mono.setStyleHint(QFont::Monospace);
 	mono.setPixelSize(qMax(10, int(6 * scale)));
