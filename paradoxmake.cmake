@@ -55,7 +55,11 @@ if(TRUE)
                                 "${PM_DIR}/src/Backend/Qt/GpuVdp.cpp" "${PM_DIR}/src/Backend/Qt/GpuVdp.h"
                                 "${PM_DIR}/src/Backend/Qt/TileGpu.cpp" "${PM_DIR}/src/Backend/Qt/TileGpu.h"
                                 "${PM_DIR}/src/Backend/Qt/ControlsDialog.cpp" "${PM_DIR}/src/Backend/Qt/ControlsDialog.h"
-                                "${PM_DIR}/src/Backend/Qt/NetPlay.cpp" "${PM_DIR}/src/Backend/NetPlay.h")
+                                "${PM_DIR}/src/Backend/Qt/NetPlay.cpp" "${PM_DIR}/src/Backend/NetPlay.h"
+                                "${PM_DIR}/src/Backend/Qt/Voice.cpp" "${PM_DIR}/src/Backend/Voice.h")
+  find_package(PkgConfig REQUIRED) # (Opus, for the voice chat)
+  pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
+  target_link_libraries(ParadoxEngine PUBLIC PkgConfig::OPUS)
   target_link_libraries(ParadoxEngine PUBLIC Qt6::Widgets Qt6::OpenGLWidgets Qt6::Multimedia Qt6::Network Qt6::WebSockets yaml-cpp::yaml-cpp)
   target_link_libraries(ParadoxEngine PRIVATE Qt6::GuiPrivate) # (QRhi: <rhi/qrhi.h>, semi-public since Qt 6.6)
   # The picture through the GPU (PictureView.cpp: Qt's RHI, Vulkan first): its shaders, baked for every RHI backend by qsb into the library's resources

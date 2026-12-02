@@ -443,6 +443,14 @@ uint8_t Input_GetStickState1(void) {
 // Currently just debug mode's "cycle item backward": / on keyboard, a real
 // physical gamepad's Y button (not the Genesis-style virtual pad mapping
 // used by Input_GetState1 above -- SDL_CONTROLLER_BUTTON_Y specifically).
+// Voice chat's talk key: V, or the gamepad's right shoulder
+bool Input_TalkHeld(void) {
+	const uint8_t *key_state = KEYBOARD_STATE();
+	if (key_state[SDL_SCANCODE_V])
+		return true;
+	return pad && SDL_GameControllerGetAttached(pad) && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+}
+
 uint8_t Input_GetExtState1(void) {
 	const uint8_t *key_state = KEYBOARD_STATE();
 	uint8_t state = key_state[SDL_SCANCODE_SLASH] ? JPAD_EXT_Y : 0;

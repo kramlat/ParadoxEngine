@@ -25,12 +25,15 @@
 #include <QWebSocketServer>
 
 #include <map>
+#include <deque>
+#include <cstring>
 #include <string>
 #include <vector>
 
 namespace {
 
-enum MessageType : uint8_t { Msg_Input = 1, Msg_Hash = 2, Msg_Start = 3, Msg_Ping = 4, Msg_Pong = 5, Msg_Bye = 6 };
+enum MessageType : uint8_t { Msg_Input = 1, Msg_Hash = 2, Msg_Start = 3, Msg_Ping = 4, Msg_Pong = 5, Msg_Bye = 6, Msg_Voice = 7 };
+const int kMaxVoicePacket = 1200, kMaxVoiceQueue = 30; // (an Opus frame of 20 ms is about 40 bytes; more than 30 waiting (0.6 s) and the oldest go)
 
 const int kPbkdf2Iterations = 10000;
 const int kMacBytes = 8;
@@ -78,6 +81,7 @@ struct NetPlay {
     bool desync = false;
     uint32_t desync_frame = 0;
     std::vector<uint8_t> start_data;
+    std::deque<std::vector<uint8_t>> voice_in; // the other side's voice packets, waiting for NetPlay_RecvVoice
 };
 
 namespace {
@@ -245,6 +249,13 @@ void HandleBinary(NetPlay *n, const QByteArray &data) {
             n->start_data.assign(payload.begin(), payload.end());
             n->status = NETPLAY_RUNNING;
             n->frame = 0;
+        }
+        break;
+    case Msg_Voice:
+        if (payload.size() > 0 && payload.size() <= kMaxVoicePacket && (n->status == NETPLAY_READY || n->status == NETPLAY_RUNNING)) {
+            n->voice_in.emplace_back(payload.begin(), payload.end());
+            while ((int)n->voice_in.size() > kMaxVoiceQueue)
+                n->voice_in.pop_front();
         }
         break;
     case Msg_Ping:
@@ -585,9 +596,32 @@ void NetPlay_Stop(NetPlay *n) {
     n->status = NETPLAY_CLOSED;
 }
 
+bool NetPlay_SendVoice(NetPlay *n, const uint8_t *data, size_t size) {
+    if (n->status != NETPLAY_READY && n->status != NETPLAY_RUNNING)
+        return false;
+    if (size == 0 || size > (size_t)kMaxVoicePacket)
+        return false;
+    Send(n, Msg_Voice, QByteArray(reinterpret_cast<const char *>(data), (int)size));
+    return true;
+}
+
+size_t NetPlay_RecvVoice(NetPlay *n, uint8_t *out, size_t capacity) {
+    if (n->voice_in.empty())
+        return 0;
+    std::vector<uint8_t> packet = std::move(n->voice_in.front());
+    n->voice_in.pop_front();
+    if (packet.size() > capacity)
+        return 0;
+    memcpy(out, packet.data(), packet.size());
+    return packet.size();
+}
+
+extern "C" void Voice_Pump(NetPlay *n); // (Voice.cpp: the microphone and the speakers of the session, serviced wherever the game polls)
+
 void NetPlay_Poll(NetPlay *n) {
     if (QCoreApplication::instance() != nullptr)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 0);
+    Voice_Pump(n);
     if (n->status == NETPLAY_SEARCHING && n->found) { // (the host has been heard: join it, outside the socket's signal)
         const std::string game = n->game, code = n->password, host = n->found_host.toStdString();
         const uint16_t port = n->found_port, discovery = n->discovery_port;

@@ -82,6 +82,10 @@ bool NetPlay_HashDue(const NetPlay *n);
 void NetPlay_ReportHash(NetPlay *n, uint32_t hash);
 bool NetPlay_Desynced(const NetPlay *n, uint32_t *frame);
 
+// Voice: opaque packets (the voice chat's Opus frames, Backend/Voice.h) over the same authenticated session, outside the lockstep (a late or lost one never holds the game). Allowed from NETPLAY_READY on.
+bool NetPlay_SendVoice(NetPlay *n, const uint8_t *data, size_t size); // up to 1200 bytes
+size_t NetPlay_RecvVoice(NetPlay *n, uint8_t *out, size_t capacity);   // the oldest waiting packet (0: none)
+
 #ifdef __cplusplus
 }
 #endif

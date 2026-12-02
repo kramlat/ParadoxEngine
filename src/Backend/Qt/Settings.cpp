@@ -1,6 +1,7 @@
 #include "Settings.h"
 
 #include "QtAudio.h"
+#include "../Voice.h"
 
 #include <QDir>
 #include <QSaveFile>
@@ -88,6 +89,10 @@ void Load() {
 			for (const YAML::Node &n : audio["muted_channels"])
 				g_data.muted_channels << QString::fromStdString(n.as<std::string>(""));
 
+		YAML::Node voice = root["voice"];
+		g_data.voice_mode = Clamp(Read(voice, "mode", 0), 0, 2);
+		g_data.voice_volume = Clamp(Read(voice, "volume", 100), 0, 100);
+
 		YAML::Node video = root["video"];
 		g_data.fullscreen = Read(video, "fullscreen", false);
 		g_data.resolution = Clamp(Read(video, "resolution", 0), 0, 4);
@@ -151,6 +156,8 @@ void Load() {
 	QtAudio_SetMusicVolume(g_data.music_volume);
 	QtAudio_SetSfxEnabled(g_data.sfx_enabled);
 	QtAudio_SetSfxVolume(g_data.sfx_volume);
+	Voice_SetMode((VoiceMode)g_data.voice_mode);
+	Voice_SetVolume(g_data.voice_volume);
 	for (int i = 0; i < 11; i++)
 		Sound_SetChannelMuted(i, g_data.muted_channels.contains(kChannelNames[i]));
 }
@@ -164,6 +171,7 @@ void Save() {
 	g_data.music_volume = QtAudio_MusicVolume();
 	g_data.sfx_enabled = QtAudio_SfxEnabled();
 	g_data.sfx_volume = QtAudio_SfxVolume();
+	g_data.voice_mode = (int)Voice_GetMode();
 	g_data.muted_channels.clear();
 	for (int i = 0; i < 11; i++)
 		if (Sound_IsChannelMuted(i))
@@ -185,6 +193,9 @@ void Save() {
 	for (const QString &c : g_data.muted_channels)
 		out << c.toStdString();
 	out << YAML::EndSeq << YAML::EndMap;
+
+	out << YAML::Key << "voice" << YAML::Value << YAML::Flow << YAML::BeginMap << YAML::Key << "mode" << YAML::Value << g_data.voice_mode
+	    << YAML::Key << "volume" << YAML::Value << g_data.voice_volume << YAML::EndMap;
 
 	out << YAML::Key << "video" << YAML::Value << YAML::BeginMap;
 	out << YAML::Key << "fullscreen" << YAML::Value << g_data.fullscreen;

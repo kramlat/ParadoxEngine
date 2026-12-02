@@ -24,6 +24,10 @@ struct Data {
 	int sfx_volume = 100;
 	QStringList muted_channels;
 
+	// Voice chat (Backend/Voice.h): 0 off, 1 push to talk, 2 open microphone; the volume of the other side's voice
+	int voice_mode = 0;
+	int voice_volume = 100;
+
 	// Video
 	bool fullscreen = false;
 	int resolution = 0; // the picture size (Video.h's ResolutionMode)
