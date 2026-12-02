@@ -8,7 +8,9 @@
 #     --psg-vol N        the SMPS volume (0 loudest, 15 silent) of a PSG channel with no PSG preset to read it from (default 8, Metropolis' PSG2)
 #     --loop-at B:S:T    where the song loops back to, FL's position (bar:beat:tick, from 1:01:00 at the start; default the start)
 #     --octave N         octaves added to every pitched note (default 1: the driver plays the key FL shows an octave below it)
-#     --keep-tails       let notes that sound across the loop point play out past it (their tails then play again at the start of every pass)
+#     --keep-tails LIST  channels (like PSG1,PSG2,FM1,DAC) whose notes that sound across the loop point play out past it in every pass (a re-attacked tail at
+#                        each loop start). Any other channel plays such a note out on the first pass only: its loop starts after the tail and the later
+#                        passes rest where it was
 #     --trim-end         the song ends where its last note ends (to the nearest beat), not at the end of the bar: no silence before the loop
 #     --no-loop          end every track with smpsStop instead of looping the song
 #
@@ -34,8 +36,8 @@ use Encode qw(decode);
 use Getopt::Long;
 
 my ($label, %dac_override);
-my ($kit_base, $no_loop, $psg_vol, $loop_at, $octave, $trim_end, $keep_tails) = (36, 0, 8, undef, 1, 0, 0);
-GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop, 'psg-vol=i' => \$psg_vol, 'loop-at=s' => \$loop_at, 'octave=i' => \$octave, 'trim-end' => \$trim_end, 'keep-tails' => \$keep_tails) or die "bad options\n";
+my ($kit_base, $no_loop, $psg_vol, $loop_at, $octave, $trim_end, $keep_tails) = (36, 0, 8, undef, 1, 0, '');
+GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop, 'psg-vol=i' => \$psg_vol, 'loop-at=s' => \$loop_at, 'octave=i' => \$octave, 'trim-end' => \$trim_end, 'keep-tails=s' => \$keep_tails) or die "bad options\n";
 my ($in, $out) = @ARGV;
 die "usage: flp2smps.pl [options] SONG.flp OUT.jsonc\n" unless $in && $out;
 for (@dac_keys) { my ($k, $n) = /^(\d+)=(\w+)$/ or die "--dac-key wants KEY=NAME, not $_\n"; $dac_override{$k} = $n }
@@ -105,11 +107,11 @@ for my $t (24, 12, 8, 6, 4) {
 }
 die "$in: $tempo BPM is too fast\n" unless $T;
 sub ticks { int($_[0] * $T / $ppq + 0.5) }
-my $loop_tick = 0;
+my $main_loop_tick = 0;
 if (defined $loop_at) {
     my ($b, $st, $tk) = $loop_at =~ /^(\d+):(\d+):(\d+)$/ or die "--loop-at wants BAR:BEAT:TICK, like 7:01:00\n";
     die "--loop-at: bars and beats count from 1\n" if $b < 1 || $st < 1;
-    $loop_tick = ticks((($b - 1) * 4 + ($st - 1)) * $ppq + $tk * $ppq / 96);
+    $main_loop_tick = ticks((($b - 1) * 4 + ($st - 1)) * $ppq + $tk * $ppq / 96);
 }
 
 # ---- Genny: the presets in an instance's state, and the one it has selected
@@ -385,6 +387,21 @@ sub track {
     my @ev = sort { $a->{pos} <=> $b->{pos} || $b->{key} <=> $a->{key} } @{ $c->{notes} };
     my @out;
     my $t = 0;
+    my $loop_tick = $main_loop_tick;   # (this track's loop start: the loop point, or after the tail of a note across it that plays on the first pass only)
+    my $tail_pad = 0;
+    if ($main_loop_tick > 0 && $kind ne 'DAC' && !grep { $_ eq $name } split /,/, $keep_tails) {
+        my $max = $main_loop_tick;
+        for my $i (0 .. $#ev) {
+            my $s0 = ticks($ev[$i]{pos});
+            next if $s0 >= $song_end;
+            my $e0 = ticks($ev[$i]{pos} + $ev[$i]{len});
+            $e0 = $song_end if $e0 > $song_end;
+            if ($i < $#ev) { my $ns = ticks($ev[$i + 1]{pos}); $e0 = $ns if $ns < $e0 && $ns > $s0 }
+            $max = $e0 if $s0 < $main_loop_tick && $e0 > $max;
+        }
+        ($loop_tick, $tail_pad) = ($max, $max - $main_loop_tick);
+        printf STDERR "%-4s a note across the loop point plays out on the first pass only (to tick %d, %d past it)\n", $name, $max, $tail_pad if $tail_pad;
+    }
     my @bend;   # (the bend at each tick where it changes: the last of the events that land on the same tick)
     for my $b (sort { $a->{pos} <=> $b->{pos} } @{ $c->{bends} }) { my $bt = ticks($b->{pos}); pop @bend if @bend && $bend[-1][0] == $bt; push @bend, [ $bt, $b->{cents} ] }
     my $bend_at = sub { my ($tk) = @_; my $v = 0; for (@bend) { last if $_->[0] > $tk; $v = $_->[1] } $v };
@@ -434,8 +451,6 @@ sub track {
         my $e = ticks($ev[$i]{pos} + $ev[$i]{len});
         next if $s >= $song_end;
         $e = $song_end if $e > $song_end;
-        # a note that sounds across the loop point ends there: its tail would play again at the start of every pass, a note with no attack in the song
-        if ($loop_tick > 0 && $s < $loop_tick && $e > $loop_tick && !$keep_tails) { printf STDERR "%-4s note at tick %d ends at the loop point (it sounded %d ticks past it)\n", $name, $s, $e - $loop_tick; $e = $loop_tick }
         next if $s < $t; # (a second note at the same time: the first, which is the highest, is kept)
         if ($i < $#ev) { my $ns = ticks($ev[$i + 1]{pos}); if ($ns < $e && $ns > $s) { $e = $ns; $overlaps++ } }
         $e = $s + 1 if $e <= $s;
@@ -463,6 +478,7 @@ sub track {
     }
     $rest->($t, $song_end);
     { my $want = $marker_at ? $loop_detune : 0; push @out, { smpsAlterNote => hx($want & 0xFF) } if $detune != $want } # (the loop starts as it was left)
+    $rest->($song_end, $song_end + $tail_pad) if $tail_pad; # (the first pass' tail window, silent in every later pass)
     $mark->($loop_tick) if $loop_tick >= $song_end; # (a loop past the last note: everything is the intro)
     my ($start_att, $start_pan) = channel_start($name, $kind);
     ($start_att, $start_pan) = ($loop_att, $loop_pan) if $marker_at;
