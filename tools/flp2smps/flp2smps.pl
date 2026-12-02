@@ -8,6 +8,7 @@
 #     --psg-vol N        the SMPS volume (0 loudest, 15 silent) of a PSG channel with no PSG preset to read it from (default 8, Metropolis' PSG2)
 #     --loop-at B:S:T    where the song loops back to, FL's position (bar:beat:tick, from 1:01:00 at the start; default the start)
 #     --octave N         octaves added to every pitched note (default 1: the driver plays the key FL shows an octave below it)
+#     --keep-tails       let notes that sound across the loop point play out past it (their tails then play again at the start of every pass)
 #     --trim-end         the song ends where its last note ends (to the nearest beat), not at the end of the bar: no silence before the loop
 #     --no-loop          end every track with smpsStop instead of looping the song
 #
@@ -33,8 +34,8 @@ use Encode qw(decode);
 use Getopt::Long;
 
 my ($label, %dac_override);
-my ($kit_base, $no_loop, $psg_vol, $loop_at, $octave, $trim_end) = (36, 0, 8, undef, 1, 0);
-GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop, 'psg-vol=i' => \$psg_vol, 'loop-at=s' => \$loop_at, 'octave=i' => \$octave, 'trim-end' => \$trim_end) or die "bad options\n";
+my ($kit_base, $no_loop, $psg_vol, $loop_at, $octave, $trim_end, $keep_tails) = (36, 0, 8, undef, 1, 0, 0);
+GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop, 'psg-vol=i' => \$psg_vol, 'loop-at=s' => \$loop_at, 'octave=i' => \$octave, 'trim-end' => \$trim_end, 'keep-tails' => \$keep_tails) or die "bad options\n";
 my ($in, $out) = @ARGV;
 die "usage: flp2smps.pl [options] SONG.flp OUT.jsonc\n" unless $in && $out;
 for (@dac_keys) { my ($k, $n) = /^(\d+)=(\w+)$/ or die "--dac-key wants KEY=NAME, not $_\n"; $dac_override{$k} = $n }
@@ -433,6 +434,8 @@ sub track {
         my $e = ticks($ev[$i]{pos} + $ev[$i]{len});
         next if $s >= $song_end;
         $e = $song_end if $e > $song_end;
+        # a note that sounds across the loop point ends there: its tail would play again at the start of every pass, a note with no attack in the song
+        if ($loop_tick > 0 && $s < $loop_tick && $e > $loop_tick && !$keep_tails) { printf STDERR "%-4s note at tick %d ends at the loop point (it sounded %d ticks past it)\n", $name, $s, $e - $loop_tick; $e = $loop_tick }
         next if $s < $t; # (a second note at the same time: the first, which is the highest, is kept)
         if ($i < $#ev) { my $ns = ticks($ev[$i + 1]{pos}); if ($ns < $e && $ns > $s) { $e = $ns; $overlaps++ } }
         $e = $s + 1 if $e <= $s;
