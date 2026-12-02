@@ -5,6 +5,7 @@
 #     --label NAME       the song's label prefix (default: the .flp's file name)
 #     --dac-key K=NAME   a drum key's DAC note, over what the plugin says (repeatable; NAME is a compiler DAC name: Kick, Snare, HiTimpani...)
 #     --kit-base N       the key of a Genny drum kit's first sample (default 36: the kit's samples follow chromatically from it)
+#     --psg-vol N        the SMPS volume (0 loudest, 15 silent) of a PSG channel with no PSG preset to read it from (default 8, Metropolis' PSG2)
 #     --no-loop          end every track with smpsStop instead of looping the song
 #
 # It is picky on purpose. What it expects of the project:
@@ -27,8 +28,8 @@ use Encode qw(decode);
 use Getopt::Long;
 
 my ($label, %dac_override);
-my ($kit_base, $no_loop) = (36, 0);
-GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop) or die "bad options\n";
+my ($kit_base, $no_loop, $psg_vol) = (36, 0, 8);
+GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop, 'psg-vol=i' => \$psg_vol) or die "bad options\n";
 my ($in, $out) = @ARGV;
 die "usage: flp2smps.pl [options] SONG.flp OUT.jsonc\n" unless $in && $out;
 for (@dac_keys) { my ($k, $n) = /^(\d+)=(\w+)$/ or die "--dac-key wants KEY=NAME, not $_\n"; $dac_override{$k} = $n }
@@ -267,9 +268,9 @@ for my $n (sort grep { /^PSG/ } keys %by_name) {
     my ($env, $vol, $f) = genny_psg_env($rec, $st2);
     # (a PSG preset leaves operators 2-4 as Genny's blank ones; an FM preset selected on a PSG channel says nothing about the PSG's envelope)
     my $psg_preset = !grep { $f->[ 53 + 14 * $_ + 2 ] != 1 || $f->[ 53 + 14 * $_ + 5 ] != 1 } 1 .. 3;
-    ($env, $vol) = (0, 0) unless $psg_preset;
+    ($env, $vol) = (0, $psg_vol) unless $psg_preset;
     $psg_tone{$n} = [ $env, $vol ];
-    printf STDERR "%-4s Genny preset '%s'%s: %s, volume %d\n", $n, $rec->{name}, $psg_preset ? '' : ' (an FM preset: no PSG envelope in it)', $env ? sprintf('fTone_%02X', $env) : 'no envelope', $vol;
+    printf STDERR "%-4s Genny preset '%s'%s: %s, volume %d\n", $n, $rec->{name}, $psg_preset ? '' : ' (an FM preset: no PSG level or envelope in it, so --psg-vol)', $env ? sprintf('fTone_%02X', $env) : 'no envelope', $vol;
     next unless $set[21] > 0.5;
     die "$in: $n is in noise mode; only PSG3 can be the noise channel\n" unless $n eq 'PSG3';
     # (SG3 + NOISE: the noise runs at tone 3's frequency, so PSG3's notes pitch it, $E3 periodic or $E7 white; noise alone has a fixed rate, $E0-$E2 or $E4-$E6)
