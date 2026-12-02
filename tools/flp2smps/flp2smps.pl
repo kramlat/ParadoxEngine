@@ -6,6 +6,8 @@
 #     --dac-key K=NAME   a drum key's DAC note, over what the plugin says (repeatable; NAME is a compiler DAC name: Kick, Snare, HiTimpani...)
 #     --kit-base N       the key of a Genny drum kit's first sample (default 36: the kit's samples follow chromatically from it)
 #     --psg-vol N        the SMPS volume (0 loudest, 15 silent) of a PSG channel with no PSG preset to read it from (default 8, Metropolis' PSG2)
+#     --loop-at B:S:T    where the song loops back to, FL's position (bar:beat:tick, from 1:01:00 at the start; default the start)
+#     --octave N         octaves added to every pitched note (default 1: the driver plays the key FL shows an octave below it)
 #     --no-loop          end every track with smpsStop instead of looping the song
 #
 # It is picky on purpose. What it expects of the project:
@@ -30,8 +32,8 @@ use Encode qw(decode);
 use Getopt::Long;
 
 my ($label, %dac_override);
-my ($kit_base, $no_loop, $psg_vol) = (36, 0, 8);
-GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop, 'psg-vol=i' => \$psg_vol) or die "bad options\n";
+my ($kit_base, $no_loop, $psg_vol, $loop_at, $octave) = (36, 0, 8, undef, 1);
+GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop, 'psg-vol=i' => \$psg_vol, 'loop-at=s' => \$loop_at, 'octave=i' => \$octave) or die "bad options\n";
 my ($in, $out) = @ARGV;
 die "usage: flp2smps.pl [options] SONG.flp OUT.jsonc\n" unless $in && $out;
 for (@dac_keys) { my ($k, $n) = /^(\d+)=(\w+)$/ or die "--dac-key wants KEY=NAME, not $_\n"; $dac_override{$k} = $n }
@@ -101,6 +103,12 @@ for my $t (24, 12, 8, 6, 4) {
 }
 die "$in: $tempo BPM is too fast\n" unless $T;
 sub ticks { int($_[0] * $T / $ppq + 0.5) }
+my $loop_tick = 0;
+if (defined $loop_at) {
+    my ($b, $st, $tk) = $loop_at =~ /^(\d+):(\d+):(\d+)$/ or die "--loop-at wants BAR:BEAT:TICK, like 7:01:00\n";
+    die "--loop-at: bars and beats count from 1\n" if $b < 1 || $st < 1;
+    $loop_tick = ticks((($b - 1) * 4 + ($st - 1)) * $ppq + $tk * $ppq / 96);
+}
 
 # ---- Genny: the presets in an instance's state, and the one it has selected
 sub genny_records {
@@ -398,10 +406,21 @@ sub track {
         }
     };
     my @flag_ticks = map { $_->[0] } @flags;
+    push @flag_ticks, $loop_tick if $loop_tick > 0;
+    my ($marker_at, $loop_att, $loop_pan, $loop_detune);
+    my $mark = sub {   # the loop's start: the state it will be restored to at the end
+        my ($tick) = @_;
+        return unless $loop_tick > 0 && $tick == $loop_tick && !$marker_at;
+        $flush->($tick);
+        push @out, { __loop => 1 };
+        $marker_at = 1;
+        ($loop_att, $loop_pan, $loop_detune) = ($cur_att, $cur_pan, $detune);
+    };
     my $rest = sub {
         my ($from, $to) = @_;
         my @cuts = ($from, (grep { $_ > $from && $_ < $to } @flag_ticks), $to);
         for my $k (0 .. $#cuts - 1) {
+            $mark->($cuts[$k]);
             $flush->($cuts[$k]);
             my $len = $cuts[$k + 1] - $cuts[$k];
             while ($len > 0) { my $d = $len > 0x7F ? 0x7F : $len; push @out, { note => 'Rst', duration => hx($d) }; $len -= $d }
@@ -415,13 +434,15 @@ sub track {
         if ($i < $#ev) { my $ns = ticks($ev[$i + 1]{pos}); if ($ns < $e && $ns > $s) { $e = $ns; $overlaps++ } }
         $e = $s + 1 if $e <= $s;
         $rest->($t, $s);
-        my $n = $kind eq 'DAC' ? $dac_of_key{ $ev[$i]{key} } : note_name($ev[$i]{key});
+        my $key = $ev[$i]{key} + ($kind eq 'DAC' ? 0 : 12 * $octave);
+        my $n = $kind eq 'DAC' ? $dac_of_key{ $ev[$i]{key} } : note_name($key);
         my %cut = map { $_ => 1 } grep { $_ > $s && $_ < $e } ((map { $_->[0] } @bend), @flag_ticks);
         my @cuts = ($s, (sort { $a <=> $b } keys %cut), $e);
         my $first = 1;
         for my $k (0 .. $#cuts - 1) {
+            if ($loop_tick > 0 && $cuts[$k] == $loop_tick && !$marker_at) { $mark->($cuts[$k]); $first = 1 }
             $flush->($cuts[$k]);
-            my $dt = detune_for($kind, $ev[$i]{key}, $bend_at->($cuts[$k]));
+            my $dt = detune_for($kind, $key, $bend_at->($cuts[$k]));
             if ($dt != $detune) { push @out, { smpsAlterNote => hx($dt & 0xFF) }; $detune = $dt }
             my $len = $cuts[$k + 1] - $cuts[$k];
             while ($len > 0) {
@@ -435,9 +456,11 @@ sub track {
         $t = $e;
     }
     $rest->($t, $song_end);
-    push @out, { smpsAlterNote => '0x0' } if $detune; # (the loop starts unbent)
+    { my $want = $marker_at ? $loop_detune : 0; push @out, { smpsAlterNote => hx($want & 0xFF) } if $detune != $want } # (the loop starts as it was left)
+    $mark->($loop_tick) if $loop_tick >= $song_end; # (a loop past the last note: everything is the intro)
     my ($start_att, $start_pan) = channel_start($name, $kind);
-    if ($kind ne 'DAC') { # (and with the start volume and pan again)
+    ($start_att, $start_pan) = ($loop_att, $loop_pan) if $marker_at;
+    if ($kind ne 'DAC') { # (and with the loop's start volume and pan again)
         my $d = $start_att - $cur_att; push @out, { smpsAlterVol => hx($d & 0xFF) } if $d;
         push @out, { smpsPan => [ $start_pan, '0x0' ] } if $kind eq 'FM' && $start_pan ne $cur_pan;
     }
@@ -447,7 +470,9 @@ sub track {
     push @setup, { smpsPan => [ $sp, '0x0' ] } if $kind eq 'FM';
     push @setup, { smpsSetvoice => hx($voice_of{$name}) } if $kind eq 'FM';
     push @setup, { smpsPSGform => hx($noise{$name}) } if $noise{$name};
-    return [ @setup, $no_loop ? (@out, 'smpsStop') : ({ smpsJump => \@out }) ];
+    my @intro;
+    if ($marker_at) { my $i = 0; $i++ until ref $out[$i] eq 'HASH' && $out[$i]{__loop}; @intro = splice(@out, 0, $i + 1); pop @intro }
+    return [ @setup, @intro, $no_loop ? (@out, 'smpsStop') : ({ smpsJump => \@out }) ];
 }
 
 my (%playlist, @header);
