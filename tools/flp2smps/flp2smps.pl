@@ -12,6 +12,9 @@
 #     preset the instance has selected becomes the channel's SMPS voice. PSG channels give their notes only (no voice).
 #   - DAC: a plugin with banked instruments: a Genny drum kit (sample k is DAC note $81+k, the Sonic kit's order: Kick, Snare, Timpani...), or FPC
 #     (each pad's key, and its name or sample file's name, which must say which drum it is: kick.wav, Snare, Timpani...).
+#   - A Genny PSG preset's envelope picks the closest SMPS PSG envelope (fTone_01-09) and its level the header volume. A Genny PSG instance
+#     in noise mode (PSG3 only) gives its track smpsPSGform: $E7 for SG3 + NOISE (white noise at PSG3's pitch), as Metropolis' PSG3 has.
+#   - Pitch bends (the pattern's pitch controller, in cents) become tied pieces of the note, each with its detune (smpsAlterNote).
 #   - The song is one pattern (the playlist empty), 4/4. Its notes are taken to a grid of the song's tempo (24 or fewer ticks a beat) and each
 #     channel is one voice at a time: a note that starts while another sounds ends that one.
 # Every guess it cannot make is an error that says what it found.
@@ -44,7 +47,7 @@ sub slurp { open my $h, '<:raw', $_[0] or die "$_[0]: $!\n"; local $/; my $d = <
 my $flp = slurp($in);
 die "$in: not an FL Studio project\n" unless substr($flp, 0, 4) eq 'FLhd' && substr($flp, 14, 4) eq 'FLdt';
 my $ppq = unpack('v', substr($flp, 12, 2));
-my (%chan, $cur, $pattern, %notes, $tempo, $playlist_items);
+my (%chan, $cur, $pattern, %notes, %bends, $tempo, $playlist_items);
 for (my $p = 22; $p < length $flp;) {
     my $id = ord substr($flp, $p++, 1);
     my $v;
@@ -64,6 +67,12 @@ for (my $p = 22; $p < length $flp;) {
     elsif ($id == 65) { $pattern = $v }
     elsif ($id == 156) { $tempo = $v / 1000 }
     elsif ($id == 233) { $playlist_items = length $v }
+    elsif ($id == 223) { # (the pattern's controller events: 12 bytes each, the position, the kind (0 volume, 1 pan, 4 pitch in cents), the channel and the value)
+        for (my $i = 0; $i + 12 <= length $v; $i += 12) {
+            my ($pos, $kind, undef, $ch, undef, $val) = unpack('V C C C C l<', substr($v, $i, 12));
+            push @{ $bends{$pattern}{$ch} }, { pos => $pos, cents => $val } if $kind == 4;
+        }
+    }
     elsif ($id == 224) {
         for (my $i = 0; $i < length $v; $i += 24) {
             my ($pos, $flags, $ch, $len, $key) = unpack('V v v V v', substr($v, $i, 16));
@@ -75,6 +84,7 @@ die "$in: the song is arranged in the playlist; only a single pattern is support
 my @patterns = grep { %{ $notes{$_} } } keys %notes;
 die "$in: " . scalar(@patterns) . " patterns have notes; the song must be one pattern\n" unless @patterns == 1;
 my $notes = $notes{ $patterns[0] };
+my $bends = $bends{ $patterns[0] } // {};
 die "$in: no tempo\n" unless $tempo;
 
 # ---- timing: T ticks a beat (the most of 24, 12, 8, 6, 4 the Sonic 2 tempo can play), a tick is 256/tempo frames
@@ -188,7 +198,7 @@ for my $c (values %chan) {
     die "$in: two channels are named $n\n" if $by_name{$n};
     $by_name{$n} = $c;
 }
-for my $c (values %chan) { $c->{notes} = $notes->{ $c->{index} } // [] }
+for my $c (values %chan) { $c->{notes} = $notes->{ $c->{index} } // []; $c->{bends} = $bends->{ $c->{index} } // [] }
 
 my (@voices, %voice_of);
 for my $n (sort grep { /^FM/ } keys %by_name) {
@@ -199,6 +209,74 @@ for my $n (sort grep { /^FM/ } keys %by_name) {
     $voice_of{$n} = scalar @voices;
     push @voices, $v;
     printf STDERR "%-4s voice %d: Genny preset '%s' (alg %d, fb %d)\n", $n, $voice_of{$n}, $v->{name}, $v->{alg}, $v->{fb};
+}
+
+# PSG envelopes. A Genny PSG preset keeps its volume envelope in its first operator block (TL, AR, D1R, D2R, D1L, RR as an FM operator's); it is
+# run through the YM2612's envelope timing frame by frame (17,756 envelope clocks a second: a rate r steps the attenuation every 2^(11-r/4) clocks,
+# (4 + r%4)/4 of a step each time; 1,024 steps are 96 dB), and the closest of the engine's envelopes (ParadoxEngine/res/PSG/psg1-9, fTone_01-09:
+# per-frame volume offsets, $80 holds) is the track's; its TL is the header's PSG volume (a PSG step is 2 dB)
+my $psg_env_dir = do { (my $d = __FILE__) =~ s{[^/]*$}{}; "$d../../res/PSG" };
+my @psg_env;
+for my $i (1 .. 9) { my $b = slurp("$psg_env_dir/psg$i"); my @v; for (unpack('C*', $b)) { last if $_ == 0x80; push @v, $_ > 127 ? $_ - 256 : $_ } push @psg_env, \@v }
+sub ym_steps_per_frame {
+    my ($r) = @_;
+    return 0 if $r < 4;
+    $r = 63 if $r > 63;
+    my $inc = (4 + ($r & 3)) / 4;
+    my $per = $r < 48 ? $inc / 2**(11 - int($r / 4)) : $inc * 2**(int($r / 4) - 12);
+    return $per * 17756 / 60;
+}
+sub genny_psg_env {
+    my ($rec, $st) = @_;
+    my @f = unpack('f<122', substr($st, $rec->{data} + 2, 488));
+    my $q = sub { my ($x, $max) = @_; my $v = int($x * $max + 0.5); $v < 0 ? 0 : $v > $max ? $max : $v };
+    my $tl = 127 - $q->($f[55], 127);
+    my ($ar, $d1r, $d2r, $dl) = (31 - $q->($f[58], 31), 31 - $q->($f[59], 31), $q->($f[60], 31), 15 - $q->($f[62], 15));
+    my ($att, $phase, @curve) = (1023, 'a');
+    for my $fr (0 .. 31) {
+        if ($phase eq 'a') { if ($ar >= 31) { $att = 0 } else { $att -= 8 * ym_steps_per_frame(2 * $ar) } if ($att <= 0) { $att = 0; $phase = 'd' } }
+        elsif ($phase eq 'd') { $att += ym_steps_per_frame(2 * $d1r); if ($att >= $dl * 32) { $att = $dl * 32; $phase = 's' } }
+        else { $att += ym_steps_per_frame(2 * $d2r) }
+        $att = 1023 if $att > 1023;
+        my $u = int($att * 0.09375 / 2 + 0.5);
+        push @curve, $u > 15 ? 15 : $u;
+    }
+    my ($best, $best_err) = (0, 0);
+    $best_err += $_ * $_ for @curve;
+    for my $i (0 .. $#psg_env) {
+        my $e = $psg_env[$i];
+        my $err = 0;
+        for my $fr (0 .. $#curve) { my $v = @$e ? $e->[ $fr < @$e ? $fr : $#$e ] : 0; $v = 15 if $v > 15; $err += ($curve[$fr] - $v)**2 }
+        ($best, $best_err) = ($i + 1, $err) if $err < $best_err;
+    }
+    my $vol = int($tl * 0.75 / 2 + 0.5);
+    return ($best, $vol > 15 ? 15 : $vol, \@f);
+}
+
+# PSG noise: a Genny instance in noise mode (the instance's own settings, ahead of its presets: value 21 of them is the noise switch; 18-20 are
+# the three tone channels) makes its track a noise track, as Metropolis' PSG3 is: smpsPSGform $E7, white noise at the pitch of PSG3's notes
+my (%noise, %psg_tone);
+for my $n (sort grep { /^PSG/ } keys %by_name) {
+    my $c = $by_name{$n};
+    next unless ($c->{state} // '') =~ /Landon Podbielski/;
+    my $st = $c->{state};
+    my $lp = index($st, 'Landon Podbielski');
+    my $nl = unpack('V', substr($st, $lp + 0x43, 4));
+    my @set = unpack('f<22', substr($st, $lp + 0x43 + 4 + $nl + 2, 88));
+    my ($rec, $st2) = genny_records($st);
+    my ($env, $vol, $f) = genny_psg_env($rec, $st2);
+    # (a PSG preset leaves operators 2-4 as Genny's blank ones; an FM preset selected on a PSG channel says nothing about the PSG's envelope)
+    my $psg_preset = !grep { $f->[ 53 + 14 * $_ + 2 ] != 1 || $f->[ 53 + 14 * $_ + 5 ] != 1 } 1 .. 3;
+    ($env, $vol) = (0, 0) unless $psg_preset;
+    $psg_tone{$n} = [ $env, $vol ];
+    printf STDERR "%-4s Genny preset '%s'%s: %s, volume %d\n", $n, $rec->{name}, $psg_preset ? '' : ' (an FM preset: no PSG envelope in it)', $env ? sprintf('fTone_%02X', $env) : 'no envelope', $vol;
+    next unless $set[21] > 0.5;
+    die "$in: $n is in noise mode; only PSG3 can be the noise channel\n" unless $n eq 'PSG3';
+    # (SG3 + NOISE: the noise runs at tone 3's frequency, so PSG3's notes pitch it, $E3 periodic or $E7 white; noise alone has a fixed rate, $E0-$E2 or $E4-$E6)
+    my $white = $f->[116] > 0.5;
+    my $form = $set[20] > 0.5 ? ($white ? 0xE7 : 0xE3) : (($white ? 0xE4 : 0xE0) + int($f->[115] * 3 + 0.5));
+    $noise{$n} = $form;
+    printf STDERR "$n  noise mode (smpsPSGform \$%02X)\n", $form;
 }
 
 my %dac_of_key;
@@ -235,12 +313,35 @@ my @NOTE = qw(C Cs D Ds E F Fs G Gs A As B);
 sub note_name { my ($m) = @_; my $i = $m - 12; die "key $m is below C0\n" if $i < 0; $NOTE[ $i % 12 ] . int($i / 12) }
 sub hx { sprintf('0x%X', $_[0]) }
 
+# Pitch bends: SMPS has no bend, so a note is cut where the bend changes and each piece is tied to the last (smpsNoAttack) with its own detune
+# (smpsAlterNote), the F-number (FM) or period (PSG) difference of the bend from the note, from the engine's own tables (Sound.c)
+my @FM_FNUM = (0x25E, 0x284, 0x2AB, 0x2D3, 0x2FE, 0x32D, 0x35C, 0x38F, 0x3C5, 0x3FF, 0x43C, 0x47C);
+my @PSG_PERIOD = (0x356, 0x326, 0x2F9, 0x2CE, 0x2A5, 0x280, 0x25C, 0x23A, 0x21A, 0x1FB, 0x1DF, 0x1C4, 0x1AB, 0x193, 0x17D, 0x167, 0x153, 0x140,
+    0x12E, 0x11D, 0x10D, 0x0FE, 0x0EF, 0x0E2, 0x0D6, 0x0C9, 0x0BE, 0x0B4, 0x0A9, 0x0A0, 0x097, 0x08F, 0x087, 0x07F, 0x078, 0x071, 0x06B, 0x065,
+    0x05F, 0x05A, 0x055, 0x050, 0x04B, 0x047, 0x043, 0x040, 0x03C, 0x039, 0x036, 0x033, 0x030, 0x02D, 0x02B, 0x028, 0x026, 0x024, 0x022, 0x020,
+    0x01F, 0x01D, 0x01B, 0x01A, 0x018, 0x017, 0x016, 0x015, 0x013, 0x012, 0x011);
+my $bend_clamped = 0;
+sub detune_for {
+    my ($kind, $key, $cents) = @_;
+    return 0 if !$cents || $kind eq 'DAC';
+    my $d;
+    if ($kind eq 'FM') { my $f = $FM_FNUM[ ($key - 12 + 1) % 12 ]; $d = $f * (2**($cents / 1200) - 1) }
+    else { my $i = $key - 48; $i = 0 if $i < 0; $i = $#PSG_PERIOD if $i > $#PSG_PERIOD; my $pr = $PSG_PERIOD[$i]; $d = $pr / 2**($cents / 1200) - $pr }
+    $d = int($d + ($d < 0 ? -0.5 : 0.5));
+    if ($d > 127) { $d = 127; $bend_clamped++ } elsif ($d < -128) { $d = -128; $bend_clamped++ }
+    return $d;
+}
+
 sub track {
     my ($name, $kind) = @_;
     my $c = $by_name{$name};
     my @ev = sort { $a->{pos} <=> $b->{pos} || $b->{key} <=> $a->{key} } @{ $c->{notes} };
     my @out;
     my $t = 0;
+    my @bend;   # (the bend at each tick where it changes: the last of the events that land on the same tick)
+    for my $b (sort { $a->{pos} <=> $b->{pos} } @{ $c->{bends} }) { my $bt = ticks($b->{pos}); pop @bend if @bend && $bend[-1][0] == $bt; push @bend, [ $bt, $b->{cents} ] }
+    my $bend_at = sub { my ($tk) = @_; my $v = 0; for (@bend) { last if $_->[0] > $tk; $v = $_->[1] } $v };
+    my $detune = 0;
     my $rest = sub { my ($len) = @_; while ($len > 0) { my $d = $len > 0x7F ? 0x7F : $len; push @out, { note => 'Rst', duration => hx($d) }; $len -= $d } };
     my $overlaps = 0;
     for my $i (0 .. $#ev) {
@@ -251,21 +352,28 @@ sub track {
         $e = $s + 1 if $e <= $s;
         $rest->($s - $t);
         my $n = $kind eq 'DAC' ? $dac_of_key{ $ev[$i]{key} } : note_name($ev[$i]{key});
-        my $len = $e - $s;
+        my @cuts = ($s, (grep { $_ > $s && $_ < $e } map { $_->[0] } @bend), $e);
         my $first = 1;
-        while ($len > 0) {
-            my $d = $len > 0x7F ? 0x7F : $len;
-            if ($first) { push @out, { note => $n, duration => hx($d) } }
-            else { push @out, 'smpsNoAttack', { tie => \1, duration => hx($d) } }
-            $first = 0;
-            $len -= $d;
+        for my $k (0 .. $#cuts - 1) {
+            my $dt = detune_for($kind, $ev[$i]{key}, $bend_at->($cuts[$k]));
+            if ($dt != $detune) { push @out, { smpsAlterNote => hx($dt & 0xFF) }; $detune = $dt }
+            my $len = $cuts[$k + 1] - $cuts[$k];
+            while ($len > 0) {
+                my $d = $len > 0x7F ? 0x7F : $len;
+                if ($first) { push @out, { note => $n, duration => hx($d) } }
+                else { push @out, 'smpsNoAttack', { note => $n, duration => hx($d) } }
+                $first = 0;
+                $len -= $d;
+            }
         }
         $t = $e;
     }
     $rest->($song_end - $t);
-    printf STDERR "%-4s %d notes%s\n", $name, scalar @ev, $overlaps ? ", $overlaps cut short by the next" : '';
+    push @out, { smpsAlterNote => '0x0' } if $detune; # (the loop starts unbent)
+    printf STDERR "%-4s %d notes%s%s\n", $name, scalar @ev, $overlaps ? ", $overlaps cut short by the next" : '', @bend ? ", " . scalar(@bend) . " pitch bend steps" : '';
     my @setup;
     push @setup, { smpsSetvoice => hx($voice_of{$name}) } if $kind eq 'FM';
+    push @setup, { smpsPSGform => hx($noise{$name}) } if $noise{$name};
     return [ @setup, $no_loop ? (@out, 'smpsStop') : ({ smpsJump => \@out }) ];
 }
 
@@ -279,7 +387,7 @@ push @header, { smpsHeaderDAC => [$dac_label] };
 $playlist{$dac_label} = $by_name{DAC} ? track('DAC', 'DAC') : [ { smpsJump => [ { note => 'Rst', duration => hx(0x7F) } ] } ];
 for my $n (@fm) { push @header, { smpsHeaderFM => [ "${label}_$n", '0x0', '0x0' ] }; $playlist{"${label}_$n"} = track($n, 'FM') }
 # (PSG notes are written as FM's, a key's octave from C0 at MIDI 12; the PSG table starts three octaves higher, so the header takes them down 36)
-for my $n (@psg) { push @header, { smpsHeaderPSG => [ "${label}_$n", '0xDC', '0x0', '0x0', '0x0' ] }; $playlist{"${label}_$n"} = track($n, 'PSG') }
+for my $n (@psg) { my ($env, $vol) = @{ $psg_tone{$n} // [ 0, 0 ] }; push @header, { smpsHeaderPSG => [ "${label}_$n", '0xDC', hx($vol), '0x0', $env ? sprintf('fTone_%02X', $env) : '0x0' ] }; $playlist{"${label}_$n"} = track($n, 'PSG') }
 
 my @voice_json = map {
     my $v = $_;
@@ -290,7 +398,7 @@ my @voice_json = map {
 
 # ---- JSON out (two-space indent, as the converted songs are; keys in a fixed order)
 my @key_order = qw(header voices SMPSplaylist smpsVcAlgorithm smpsVcFeedback smpsVcUnusedBits operators smpsVcDetune smpsVcCoarseFreq smpsVcRateScale
-                   smpsVcAttackRate smpsVcAmpMod smpsVcDecayRate1 smpsVcDecayRate2 smpsVcDecayLevel smpsVcReleaseRate smpsVcTotalLevel note tie duration);
+                   smpsVcAttackRate smpsVcAmpMod smpsVcDecayRate1 smpsVcDecayRate2 smpsVcDecayLevel smpsVcReleaseRate smpsVcTotalLevel note tie duration smpsAlterNote);
 my %rank;
 @rank{@key_order} = 0 .. $#key_order;
 sub js {
@@ -311,4 +419,5 @@ my $doc = "{\n" . '  "header": ' . js(\@header, 1) . ",\n" . '  "voices": ' . js
 open my $o, '>:raw', $out or die "$out: $!\n";
 print $o $doc;
 close $o;
+printf STDERR "warning: %d bend steps were past the detune's reach (a byte) and are clamped\n", $bend_clamped if $bend_clamped;
 printf STDERR "%s: %.1f BPM, %d ticks a beat (tempo \$%02X), %d bars\n", $out, $tempo, $T, $smps_tempo, $song_end / $bar;
