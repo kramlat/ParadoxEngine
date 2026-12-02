@@ -15,6 +15,8 @@
 #     (each pad's key, and its name or sample file's name, which must say which drum it is: kick.wav, Snare, Timpani...).
 #   - A Genny PSG preset's envelope picks the closest SMPS PSG envelope (fTone_01-09) and its level the header volume. A Genny PSG instance
 #     in noise mode (PSG3 only) gives its track smpsPSGform: $E7 for SG3 + NOISE (white noise at PSG3's pitch), as Metropolis' PSG3 has.
+#   - Channel volume and pan (FL's per-channel settings): the start volume becomes the header's attenuation, its automation smpsAlterVol, and the
+#     FM pan the nearest of left, centre and right (smpsPan; PSG and DAC are not panned).
 #   - Pitch bends (the pattern's pitch controller, in cents) become tied pieces of the note, each with its detune (smpsAlterNote).
 #   - The song is one pattern (the playlist empty), 4/4. Its notes are taken to a grid of the song's tempo (24 or fewer ticks a beat) and each
 #     channel is one voice at a time: a note that starts while another sounds ends that one.
@@ -48,7 +50,7 @@ sub slurp { open my $h, '<:raw', $_[0] or die "$_[0]: $!\n"; local $/; my $d = <
 my $flp = slurp($in);
 die "$in: not an FL Studio project\n" unless substr($flp, 0, 4) eq 'FLhd' && substr($flp, 14, 4) eq 'FLdt';
 my $ppq = unpack('v', substr($flp, 12, 2));
-my (%chan, $cur, $pattern, %notes, %bends, $tempo, $playlist_items);
+my (%chan, $cur, $pattern, %notes, %bends, %vols, %pans, $tempo, $playlist_items);
 for (my $p = 22; $p < length $flp;) {
     my $id = ord substr($flp, $p++, 1);
     my $v;
@@ -72,6 +74,8 @@ for (my $p = 22; $p < length $flp;) {
         for (my $i = 0; $i + 12 <= length $v; $i += 12) {
             my ($pos, $kind, undef, $ch, undef, $val) = unpack('V C C C C l<', substr($v, $i, 12));
             push @{ $bends{$pattern}{$ch} }, { pos => $pos, cents => $val } if $kind == 4;
+            push @{ $vols{$pattern}{$ch} }, { pos => $pos, val => $val } if $kind == 0;
+            push @{ $pans{$pattern}{$ch} }, { pos => $pos, val => $val } if $kind == 1;
         }
     }
     elsif ($id == 224) {
@@ -86,6 +90,7 @@ my @patterns = grep { %{ $notes{$_} } } keys %notes;
 die "$in: " . scalar(@patterns) . " patterns have notes; the song must be one pattern\n" unless @patterns == 1;
 my $notes = $notes{ $patterns[0] };
 my $bends = $bends{ $patterns[0] } // {};
+my ($vols, $pans) = ($vols{ $patterns[0] } // {}, $pans{ $patterns[0] } // {});
 die "$in: no tempo\n" unless $tempo;
 
 # ---- timing: T ticks a beat (the most of 24, 12, 8, 6, 4 the Sonic 2 tempo can play), a tick is 256/tempo frames
@@ -199,7 +204,7 @@ for my $c (values %chan) {
     die "$in: two channels are named $n\n" if $by_name{$n};
     $by_name{$n} = $c;
 }
-for my $c (values %chan) { $c->{notes} = $notes->{ $c->{index} } // []; $c->{bends} = $bends->{ $c->{index} } // [] }
+for my $c (values %chan) { $c->{notes} = $notes->{ $c->{index} } // []; $c->{bends} = $bends->{ $c->{index} } // []; $c->{vols} = $vols->{ $c->{index} } // []; $c->{pans} = $pans->{ $c->{index} } // [] }
 
 my (@voices, %voice_of);
 for my $n (sort grep { /^FM/ } keys %by_name) {
@@ -333,6 +338,37 @@ sub detune_for {
     return $d;
 }
 
+# Volume and pan are channel settings in FL (controller events 0 and 1, where a channel's setting at the start is its first event; 12800 is the
+# top of the knob, 12700 the default and 6400 the pan's centre). The volume is turned into SMPS attenuation (FL's the other way up): its level in dB,
+# 0.75 dB a step on FM (the header's volume, then smpsAlterVol for the changes) and 2 dB on PSG. The pan (FM only: the PSG is mono on the Genesis and
+# the DAC has the song's) is taken to the nearest of left, centre and right, written as smpsPan where it changes.
+sub att_steps {
+    my ($v, $kind) = @_;
+    my $max = $kind eq 'PSG' ? 15 : 127;
+    return $max if $v <= 0;
+    my $db = -20 * log(($v > 12700 ? 12700 : $v) / 12700) / log(10);
+    my $n = int($db / ($kind eq 'PSG' ? 2 : 0.75) + 0.5);
+    return $n > $max ? $max : $n;
+}
+sub pan_class { my ($v) = @_; $v < 6400 - 2133 ? 'panLeft' : $v > 6400 + 2133 ? 'panRight' : 'panCenter' }
+sub setting_events {   # the events of one setting as [tick, value], those at tick 0 folded into the start value
+    my ($evs, $default) = @_;
+    my ($start, @later) = ($default);
+    for my $e (sort { $a->{pos} <=> $b->{pos} } @$evs) {
+        my $tk = ticks($e->{pos});
+        if ($tk <= 0) { $start = $e->{val} }
+        else { pop @later if @later && $later[-1][0] == $tk; push @later, [ $tk, $e->{val} ] }
+    }
+    return ($start, \@later);
+}
+sub channel_start {   # (the volume in SMPS steps and the pan class a channel starts with)
+    my ($name, $kind) = @_;
+    my $c = $by_name{$name} or return (0, 'panCenter');
+    my ($v) = setting_events($c->{vols}, 12700);
+    my ($pn) = setting_events($c->{pans}, 6400);
+    return (att_steps($v, $kind), pan_class($pn));
+}
+
 sub track {
     my ($name, $kind) = @_;
     my $c = $by_name{$name};
@@ -343,7 +379,34 @@ sub track {
     for my $b (sort { $a->{pos} <=> $b->{pos} } @{ $c->{bends} }) { my $bt = ticks($b->{pos}); pop @bend if @bend && $bend[-1][0] == $bt; push @bend, [ $bt, $b->{cents} ] }
     my $bend_at = sub { my ($tk) = @_; my $v = 0; for (@bend) { last if $_->[0] > $tk; $v = $_->[1] } $v };
     my $detune = 0;
-    my $rest = sub { my ($len) = @_; while ($len > 0) { my $d = $len > 0x7F ? 0x7F : $len; push @out, { note => 'Rst', duration => hx($d) }; $len -= $d } };
+    # the volume and pan changes after the start, in tick order: [tick, 'vol', steps] or [tick, 'pan', class]
+    my @flags;
+    my ($cur_att, $cur_pan) = channel_start($name, $kind);
+    if ($kind ne 'DAC') {
+        my (undef, $vl) = setting_events($c->{vols}, 12700);
+        push @flags, [ $_->[0], 'vol', att_steps($_->[1], $kind) ] for @$vl;
+        if ($kind eq 'FM') { my (undef, $pl) = setting_events($c->{pans}, 6400); push @flags, [ $_->[0], 'pan', pan_class($_->[1]) ] for @$pl }
+        @flags = sort { $a->[0] <=> $b->[0] } @flags;
+    }
+    my $nflags = @flags;
+    my $flush = sub {
+        my ($tick) = @_;
+        while (@flags && $flags[0][0] <= $tick) {
+            my $f = shift @flags;
+            if ($f->[1] eq 'vol') { my $d = $f->[2] - $cur_att; push @out, { smpsAlterVol => hx($d & 0xFF) } if $d; $cur_att = $f->[2] }
+            elsif ($f->[2] ne $cur_pan) { push @out, { smpsPan => [ $f->[2], '0x0' ] }; $cur_pan = $f->[2] }
+        }
+    };
+    my @flag_ticks = map { $_->[0] } @flags;
+    my $rest = sub {
+        my ($from, $to) = @_;
+        my @cuts = ($from, (grep { $_ > $from && $_ < $to } @flag_ticks), $to);
+        for my $k (0 .. $#cuts - 1) {
+            $flush->($cuts[$k]);
+            my $len = $cuts[$k + 1] - $cuts[$k];
+            while ($len > 0) { my $d = $len > 0x7F ? 0x7F : $len; push @out, { note => 'Rst', duration => hx($d) }; $len -= $d }
+        }
+    };
     my $overlaps = 0;
     for my $i (0 .. $#ev) {
         my $s = ticks($ev[$i]{pos});
@@ -351,11 +414,13 @@ sub track {
         next if $s < $t; # (a second note at the same time: the first, which is the highest, is kept)
         if ($i < $#ev) { my $ns = ticks($ev[$i + 1]{pos}); if ($ns < $e && $ns > $s) { $e = $ns; $overlaps++ } }
         $e = $s + 1 if $e <= $s;
-        $rest->($s - $t);
+        $rest->($t, $s);
         my $n = $kind eq 'DAC' ? $dac_of_key{ $ev[$i]{key} } : note_name($ev[$i]{key});
-        my @cuts = ($s, (grep { $_ > $s && $_ < $e } map { $_->[0] } @bend), $e);
+        my %cut = map { $_ => 1 } grep { $_ > $s && $_ < $e } ((map { $_->[0] } @bend), @flag_ticks);
+        my @cuts = ($s, (sort { $a <=> $b } keys %cut), $e);
         my $first = 1;
         for my $k (0 .. $#cuts - 1) {
+            $flush->($cuts[$k]);
             my $dt = detune_for($kind, $ev[$i]{key}, $bend_at->($cuts[$k]));
             if ($dt != $detune) { push @out, { smpsAlterNote => hx($dt & 0xFF) }; $detune = $dt }
             my $len = $cuts[$k + 1] - $cuts[$k];
@@ -369,10 +434,17 @@ sub track {
         }
         $t = $e;
     }
-    $rest->($song_end - $t);
+    $rest->($t, $song_end);
     push @out, { smpsAlterNote => '0x0' } if $detune; # (the loop starts unbent)
-    printf STDERR "%-4s %d notes%s%s\n", $name, scalar @ev, $overlaps ? ", $overlaps cut short by the next" : '', @bend ? ", " . scalar(@bend) . " pitch bend steps" : '';
+    my ($start_att, $start_pan) = channel_start($name, $kind);
+    if ($kind ne 'DAC') { # (and with the start volume and pan again)
+        my $d = $start_att - $cur_att; push @out, { smpsAlterVol => hx($d & 0xFF) } if $d;
+        push @out, { smpsPan => [ $start_pan, '0x0' ] } if $kind eq 'FM' && $start_pan ne $cur_pan;
+    }
+    printf STDERR "%-4s %d notes%s%s%s\n", $name, scalar @ev, $overlaps ? ", $overlaps cut short by the next" : '', @bend ? ", " . scalar(@bend) . " pitch bend steps" : '', $nflags ? ", $nflags volume/pan changes" : '';
     my @setup;
+    my ($sa, $sp) = channel_start($name, $kind);
+    push @setup, { smpsPan => [ $sp, '0x0' ] } if $kind eq 'FM';
     push @setup, { smpsSetvoice => hx($voice_of{$name}) } if $kind eq 'FM';
     push @setup, { smpsPSGform => hx($noise{$name}) } if $noise{$name};
     return [ @setup, $no_loop ? (@out, 'smpsStop') : ({ smpsJump => \@out }) ];
@@ -386,9 +458,9 @@ push @header, { smpsHeaderChan => [ hx(@fm + 1), hx(scalar @psg) ] }, { smpsHead
 my $dac_label = "${label}_DAC";
 push @header, { smpsHeaderDAC => [$dac_label] };
 $playlist{$dac_label} = $by_name{DAC} ? track('DAC', 'DAC') : [ { smpsJump => [ { note => 'Rst', duration => hx(0x7F) } ] } ];
-for my $n (@fm) { push @header, { smpsHeaderFM => [ "${label}_$n", '0x0', '0x0' ] }; $playlist{"${label}_$n"} = track($n, 'FM') }
+for my $n (@fm) { my ($att) = channel_start($n, 'FM'); push @header, { smpsHeaderFM => [ "${label}_$n", '0x0', hx($att) ] }; $playlist{"${label}_$n"} = track($n, 'FM') }
 # (PSG notes are written as FM's, a key's octave from C0 at MIDI 12; the PSG table starts three octaves higher, so the header takes them down 36)
-for my $n (@psg) { my ($env, $vol) = @{ $psg_tone{$n} // [ 0, 0 ] }; push @header, { smpsHeaderPSG => [ "${label}_$n", '0xDC', hx($vol), '0x0', $env ? sprintf('fTone_%02X', $env) : '0x0' ] }; $playlist{"${label}_$n"} = track($n, 'PSG') }
+for my $n (@psg) { my ($env, $vol) = @{ $psg_tone{$n} // [ 0, 0 ] }; my ($att) = channel_start($n, 'PSG'); $vol += $att; $vol = 15 if $vol > 15; push @header, { smpsHeaderPSG => [ "${label}_$n", '0xDC', hx($vol), '0x0', $env ? sprintf('fTone_%02X', $env) : '0x0' ] }; $playlist{"${label}_$n"} = track($n, 'PSG') }
 
 my @voice_json = map {
     my $v = $_;
@@ -399,7 +471,7 @@ my @voice_json = map {
 
 # ---- JSON out (two-space indent, as the converted songs are; keys in a fixed order)
 my @key_order = qw(header voices SMPSplaylist smpsVcAlgorithm smpsVcFeedback smpsVcUnusedBits operators smpsVcDetune smpsVcCoarseFreq smpsVcRateScale
-                   smpsVcAttackRate smpsVcAmpMod smpsVcDecayRate1 smpsVcDecayRate2 smpsVcDecayLevel smpsVcReleaseRate smpsVcTotalLevel note tie duration smpsAlterNote);
+                   smpsVcAttackRate smpsVcAmpMod smpsVcDecayRate1 smpsVcDecayRate2 smpsVcDecayLevel smpsVcReleaseRate smpsVcTotalLevel note tie duration smpsAlterNote smpsAlterVol smpsPan);
 my %rank;
 @rank{@key_order} = 0 .. $#key_order;
 sub js {
