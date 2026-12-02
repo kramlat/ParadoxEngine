@@ -8,6 +8,7 @@
 #     --psg-vol N        the SMPS volume (0 loudest, 15 silent) of a PSG channel with no PSG preset to read it from (default 8, Metropolis' PSG2)
 #     --loop-at B:S:T    where the song loops back to, FL's position (bar:beat:tick, from 1:01:00 at the start; default the start)
 #     --octave N         octaves added to every pitched note (default 1: the driver plays the key FL shows an octave below it)
+#     --trim-end         the song ends where its last note ends (to the nearest beat), not at the end of the bar: no silence before the loop
 #     --no-loop          end every track with smpsStop instead of looping the song
 #
 # It is picky on purpose. What it expects of the project:
@@ -32,8 +33,8 @@ use Encode qw(decode);
 use Getopt::Long;
 
 my ($label, %dac_override);
-my ($kit_base, $no_loop, $psg_vol, $loop_at, $octave) = (36, 0, 8, undef, 1);
-GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop, 'psg-vol=i' => \$psg_vol, 'loop-at=s' => \$loop_at, 'octave=i' => \$octave) or die "bad options\n";
+my ($kit_base, $no_loop, $psg_vol, $loop_at, $octave, $trim_end) = (36, 0, 8, undef, 1, 0);
+GetOptions('label=s' => \$label, 'dac-key=s' => \my @dac_keys, 'kit-base=i' => \$kit_base, 'no-loop' => \$no_loop, 'psg-vol=i' => \$psg_vol, 'loop-at=s' => \$loop_at, 'octave=i' => \$octave, 'trim-end' => \$trim_end) or die "bad options\n";
 my ($in, $out) = @ARGV;
 die "usage: flp2smps.pl [options] SONG.flp OUT.jsonc\n" unless $in && $out;
 for (@dac_keys) { my ($k, $n) = /^(\d+)=(\w+)$/ or die "--dac-key wants KEY=NAME, not $_\n"; $dac_override{$k} = $n }
@@ -321,7 +322,7 @@ if (my $c = $by_name{DAC}) {
 my $song_end = 0;
 for my $c (values %chan) { for (@{ $c->{notes} }) { my $e = ticks($_->{pos} + $_->{len}); $song_end = $e if $e > $song_end } }
 my $bar = 4 * $T;
-$song_end = int(($song_end + $bar - 1) / $bar) * $bar;
+$song_end = $trim_end ? int($song_end / $T + 0.5) * $T : int(($song_end + $bar - 1) / $bar) * $bar;
 
 my @NOTE = qw(C Cs D Ds E F Fs G Gs A As B);
 sub note_name { my ($m) = @_; my $i = $m - 12; die "key $m is below C0\n" if $i < 0; $NOTE[ $i % 12 ] . int($i / 12) }
@@ -430,6 +431,8 @@ sub track {
     for my $i (0 .. $#ev) {
         my $s = ticks($ev[$i]{pos});
         my $e = ticks($ev[$i]{pos} + $ev[$i]{len});
+        next if $s >= $song_end;
+        $e = $song_end if $e > $song_end;
         next if $s < $t; # (a second note at the same time: the first, which is the highest, is kept)
         if ($i < $#ev) { my $ns = ticks($ev[$i + 1]{pos}); if ($ns < $e && $ns > $s) { $e = $ns; $overlaps++ } }
         $e = $s + 1 if $e <= $s;
