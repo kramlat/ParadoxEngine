@@ -56,6 +56,8 @@ static int dac_name_lookup(const char *s) {
         // Sonic 2's own drums, by the names its source uses, in this project's extended DAC scheme (see Sound.c: the bongo is Sonic 2's "VLowClap" and its Hi/Mid/Low variants)
         {"Scratch", 0x84}, {"Clap", 0x85}, {"HiTom", 0x86}, {"VLowClap", 0x87}, {"MidTom", 0x8C},
         {"LowTom", 0x8D}, {"FloorTom", 0x8E}, {"HiClap", 0x8F}, {"MidClap", 0x90}, {"LowClap", 0x91},
+        // The psytrance kick and snare (Sound.c: $D3 and $D7, with the composer's names for them)
+        {"PsytranceKick", 0xD3}, {"PsytranceSnare", 0xD7}, {"ReverseCymbal", 0xD2},
     };
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++)
         if (strcmp(s, table[i].name) == 0)
