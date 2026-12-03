@@ -32,7 +32,9 @@ typedef enum {
     NETPLAY_CONNECTING, // guest: connecting and proving it knows the password
     NETPLAY_READY,      // the other side is there and proved itself; the host has not started the match
     NETPLAY_RUNNING,    // the match is on (lockstep)
-    NETPLAY_CLOSED      // over, NetPlay_Reason says why (a refused password, a dropped connection, a desync, or a normal end)
+    NETPLAY_CLOSED,     // over, NetPlay_Reason says why (a refused password, a dropped connection, a desync, or a normal end)
+    NETPLAY_RECONNECTING // a running match lost its connection (dropped, or nothing heard for 6 s): the guest reaches its host again, the host takes it back, and the match goes on where it was (each side
+                         // sends again the pads the other may have missed). NetPlay_Frame gives nothing meanwhile: the game waits, frozen. After a minute it is NETPLAY_CLOSED
 } NetPlayStatus;
 
 NetPlay *NetPlay_Create(void);
@@ -81,6 +83,8 @@ uint32_t NetPlay_FrameNumber(const NetPlay *n); // the frame the next NetPlay_Fr
 bool NetPlay_HashDue(const NetPlay *n);
 void NetPlay_ReportHash(NetPlay *n, uint32_t hash);
 bool NetPlay_Desynced(const NetPlay *n, uint32_t *frame);
+// Cuts the connection here with no goodbye, as a pulled cable would (the tests: the match is to be made again, NETPLAY_RECONNECTING)
+void NetPlay_DropConnection(NetPlay *n);
 
 // Voice: opaque packets (the voice chat's Opus frames, Backend/Voice.h) over the same authenticated session, outside the lockstep (a late or lost one never holds the game). Allowed from NETPLAY_READY on.
 bool NetPlay_SendVoice(NetPlay *n, const uint8_t *data, size_t size); // up to 1200 bytes

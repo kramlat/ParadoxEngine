@@ -259,6 +259,10 @@ void Render_SetZ80Peek(bool active, const Z80PeekData *data) {
     QtHost_SetZ80Peek(active, data); // shown in the Sound Viewer window
 }
 
+void Render_SetBanner(const char *text) {
+    QtHost_SetBanner(text);
+}
+
 // Debug console only -- saves the raw pre-overlay frame (this file's own
 // CRT-blur history buffer, already exactly what was actually displayed
 // each frame sans DrawCountdownPie/DrawZ80Peek, all of which

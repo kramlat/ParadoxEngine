@@ -58,6 +58,8 @@ void QtHost_SetPictureSize(int width, int height, bool resize_window);
 // queue of key-down events (for F11 and the debug console).
 // Latest sound-chip snapshot for the Z80 viewer window (Render_SetZ80Peek forwards here).
 void QtHost_SetZ80Peek(bool active, const Z80PeekData *data);
+// A notice drawn over the whole picture, which is dimmed under it (NULL or "": none). The network play's Please Wait while the other side is gone.
+void QtHost_SetBanner(const char *text);
 
 const uint8_t *QtHost_KeyState(void);
 bool QtHost_PollKeyEvent(QtHost_KeyEvent *ev);

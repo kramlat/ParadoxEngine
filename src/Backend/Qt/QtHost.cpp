@@ -153,6 +153,16 @@ public:
 				const QRectF dest = PictureView_Fit(QSizeF(size()), picture);
 				on_overlay(p, dest, dest.width() / picture.width() * PicturePerGamePixel()); // (the overlay is in the game's pixels: the picture may be a few times as big)
 			}
+			if (!banner.isEmpty() && !picture.isEmpty()) { // (the picture dimmed, the notice in the middle: the frozen game stays visible under it)
+				const QRectF dest = PictureView_Fit(QSizeF(size()), picture);
+				p->fillRect(dest, QColor(0, 0, 0, 150));
+				QFont font = p->font();
+				font.setBold(true);
+				font.setPixelSize(qMax(12, (int)(dest.height() / 18)));
+				p->setFont(font);
+				p->setPen(Qt::white);
+				p->drawText(dest, Qt::AlignCenter, banner);
+			}
 		};
 	}
 
@@ -177,6 +187,13 @@ public:
 	std::function<void()> on_console_key; // the backtick key: opens/closes the console drawer
 	std::function<bool(int, int, int, int)> on_mouse; // (kind 0 press, 1 move, 2 release; Qt's button; the picture's pixel): true when it took the click
 	std::function<void(QPainter *, const QRectF &, double)> on_overlay; // drawn over the picture
+	QString banner; // a notice over the whole picture (the network play's Please Wait): empty for none
+	void setBanner(const QString &text) {
+		if (text == banner)
+			return;
+		banner = text;
+		overlay->update();
+	}
 	std::function<void()> on_resized;
 
 	QSize sizeHint() const override { return picture; }
@@ -935,3 +952,8 @@ bool QtHost_PollKeyEvent(QtHost_KeyEvent *ev) {
 }
 
 } // extern "C"
+
+extern "C" void QtHost_SetBanner(const char *text) {
+	if (g_window != nullptr)
+		g_window->view->setBanner(text != nullptr ? QString::fromUtf8(text) : QString());
+}

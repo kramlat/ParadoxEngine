@@ -119,6 +119,8 @@ void Render_SetCountdownPie(bool active, float fraction, int seconds_left);
 // knowing about Sound.c's internals, so it only ever sees this plain struct.
 
 void Render_SetZ80Peek(bool active, const Z80PeekData *data);
+// A notice over the whole picture, dimmed under it (NULL: none): a game frozen while its network play waits for the other side says so
+void Render_SetBanner(const char *text);
 
 // Read-only views of VDP memory for the debug viewers. pal is 0-3, index 0-15.
 // VDP_PeekColour returns the RGBA8888-packed colour (0xRRGGBBAA, same packing as

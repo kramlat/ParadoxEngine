@@ -22,11 +22,18 @@
 #include <QTimer>
 #include <QUrl>
 #include <QWebSocket>
+#include <QTcpSocket>
 #include <QWebSocketServer>
 
 #include <map>
 #include <deque>
 #include <cstring>
+#ifdef __unix__
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#endif
 #include <string>
 #include <vector>
 
@@ -43,6 +50,10 @@ const uint32_t kHashEvery = 60;
 const int kAuthTimeoutMs = 10000;
 const int kMaxFailures = 5;
 const int kBlockMs = 30000;
+const int kSilenceMs = 6000;     // nothing heard for this long in a match (the pings come every 2 s): the connection is taken as lost and made again
+const int kReconnectMs = 60000;  // a lost match waits this long for the other side to come back, then ends
+const int kRetryMs = 1000;       // guest: how often it tries to reach its host again
+const uint32_t kKeepInputs = 120; // frames of this side's own pads kept after use: after a reconnection the other side, a few frames behind at most, is sent what it may have missed
 
 }
 
@@ -81,6 +92,10 @@ struct NetPlay {
     bool desync = false;
     uint32_t desync_frame = 0;
     std::vector<uint8_t> start_data;
+    bool match_on = false;     // the match has started: a lost connection is made again (NETPLAY_RECONNECTING), not the end
+    QUrl url;                  // guest: the host's address, to reach it again
+    QTimer *retry_timer = nullptr;
+    QElapsedTimer lost, last_recv, last_poll;
     std::deque<std::vector<uint8_t>> voice_in; // the other side's voice packets, waiting for NetPlay_RecvVoice
 };
 
@@ -177,6 +192,8 @@ void Send(NetPlay *n, uint8_t type, const QByteArray &payload) {
     if (n->socket == nullptr)
         return;
     n->socket->sendBinaryMessage(Pack(n, type, payload));
+    if (type == Msg_Input)
+        n->socket->flush(); // (out now, not at the next poll: the other side waits on it, and the next poll is a frame away)
 }
 
 QByteArray U32(uint32_t v) {
@@ -227,6 +244,7 @@ void HandleBinary(NetPlay *n, const QByteArray &data) {
         return;
     }
     n->recv_seq = seq;
+    n->last_recv.start();
     const uint8_t type = (uint8_t)data[0];
     const QByteArray payload = data.mid(5, body - 5);
     switch (type) {
@@ -248,6 +266,7 @@ void HandleBinary(NetPlay *n, const QByteArray &data) {
         if (!n->host && n->status == NETPLAY_READY && payload.size() <= kMaxStartData) {
             n->start_data.assign(payload.begin(), payload.end());
             n->status = NETPLAY_RUNNING;
+            n->match_on = true;
             n->frame = 0;
         }
         break;
@@ -287,19 +306,104 @@ void StartPinging(NetPlay *n) {
     n->ping_timer->start(2000);
 }
 
+// The pads are tiny messages the other side waits on: no Nagle (TCP holding a small one back until the last is acknowledged, which the delayed ACK makes 40 ms). QWebSocket does not show its TCP socket,
+// so it is found among the process's descriptors by its two ports.
+void NoDelay(QWebSocket *socket) {
+#ifdef __unix__
+    const uint16_t local = socket->localPort(), peer = socket->peerPort();
+    if (local == 0 || peer == 0)
+        return;
+    for (int fd = 3; fd < 4096; fd++) {
+        sockaddr_storage a{}, b{};
+        socklen_t al = sizeof(a), bl = sizeof(b);
+        if (getsockname(fd, (sockaddr *)&a, &al) != 0 || getpeername(fd, (sockaddr *)&b, &bl) != 0)
+            continue;
+        auto port = [](const sockaddr_storage &s) -> uint16_t {
+            return s.ss_family == AF_INET ? ntohs(((const sockaddr_in &)s).sin_port) : s.ss_family == AF_INET6 ? ntohs(((const sockaddr_in6 &)s).sin6_port) : 0;
+        };
+        if (port(a) == local && port(b) == peer) {
+            const int one = 1;
+            setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+            return;
+        }
+    }
+#else
+    (void)socket;
+#endif
+}
+
+// The match goes on over a new connection: every pad of this side's that the other may not have had is sent again (it takes those of frames it has not run, the rest it drops)
+void Resume(NetPlay *n) {
+    n->last_recv.start();
+    for (const auto &entry : n->local_inputs) {
+        QByteArray payload = U32(entry.first);
+        payload.append((char)entry.second);
+        Send(n, Msg_Input, payload);
+    }
+}
+
+void OpenGuestSocket(NetPlay *n);
+
+void GuestRetryLater(NetPlay *n) {
+    if (n->socket != nullptr) {
+        QWebSocket *old = n->socket;
+        n->socket = nullptr;
+        old->disconnect();
+        old->abort();
+        old->deleteLater();
+    }
+    if (n->retry_timer == nullptr) {
+        n->retry_timer = new QTimer();
+        n->retry_timer->setSingleShot(true);
+        QObject::connect(n->retry_timer, &QTimer::timeout, [n]() {
+            if (n->status == NETPLAY_RECONNECTING && n->socket == nullptr)
+                OpenGuestSocket(n);
+        });
+    }
+    n->retry_timer->start(kRetryMs);
+}
+
+// The connection of a running match is gone (dropped, or silent too long): the game waits, frozen, while the guest reaches its host again and the host takes it back (the same password, a new key)
+void Lost(NetPlay *n, const std::string &why) {
+    if (n->status != NETPLAY_RUNNING || !n->match_on) {
+        Close(n, why);
+        return;
+    }
+    n->status = NETPLAY_RECONNECTING;
+    n->reason = why;
+    n->lost.start();
+    Detach(n);
+    if (n->socket != nullptr) {
+        QWebSocket *old = n->socket;
+        n->socket = nullptr;
+        old->disconnect();
+        old->abort();
+        old->deleteLater();
+    }
+    n->session_key.clear();
+    if (!n->host)
+        GuestRetryLater(n);
+}
+
 void Authenticated(NetPlay *n, QWebSocket *socket) {
     n->socket = socket;
+    NoDelay(socket);
     n->pending = nullptr;
     n->auth_timer->stop();
     SetSessionKey(n);
     n->send_seq = n->recv_seq = 0;
-    n->status = NETPLAY_READY;
-    QObject::connect(socket, &QWebSocket::binaryMessageReceived, [n](const QByteArray &data) { HandleBinary(n, data); });
+    n->status = n->match_on ? NETPLAY_RUNNING : NETPLAY_READY;
+    QObject::connect(socket, &QWebSocket::binaryMessageReceived, [n, socket](const QByteArray &data) {
+        if (n->socket == socket)
+            HandleBinary(n, data);
+    });
     QObject::connect(socket, &QWebSocket::disconnected, [n, socket]() {
         if (n->socket == socket && n->status != NETPLAY_CLOSED)
-            Close(n, "the other side has gone");
+            Lost(n, "the other side has gone");
     });
     StartPinging(n);
+    if (n->match_on)
+        Resume(n);
 }
 
 // The host's side of the conversation: what a connection that has just come says
@@ -359,7 +463,8 @@ void HostNewConnection(NetPlay *n) {
 void GuestHandleText(NetPlay *n, const QString &text) {
     const QJsonObject message = QJsonDocument::fromJson(text.toUtf8()).object();
     const QString type = message.value("t").toString();
-    if (type == "hello" && n->status == NETPLAY_CONNECTING && n->nonce.isEmpty()) {
+    const bool connecting = n->status == NETPLAY_CONNECTING || n->status == NETPLAY_RECONNECTING;
+    if (type == "hello" && connecting && n->nonce.isEmpty()) {
         if (message.value("game").toString().toStdString() != n->game) {
             Close(n, "the host is playing a different game or version (" + message.value("game").toString().toStdString() + ")");
             return;
@@ -372,7 +477,7 @@ void GuestHandleText(NetPlay *n, const QString &text) {
         n->client_nonce = Random16();
         SetKeys(n, Normalize(n->password));
         SendText(n->socket, QJsonObject{ { "t", "auth" }, { "cn", QString::fromLatin1(n->client_nonce.toHex()) }, { "mac", QString::fromLatin1(Hmac(n->key, ProofData("guest", n)).toHex()) } });
-    } else if (type == "ok" && n->status == NETPLAY_CONNECTING && !n->nonce.isEmpty()) {
+    } else if (type == "ok" && connecting && !n->nonce.isEmpty()) {
         if (!SameBytes(QByteArray::fromHex(message.value("mac").toString().toLatin1()), Hmac(n->key, ProofData("host", n)))) {
             Close(n, "the host does not know the password (it is not who it says)");
             return;
@@ -382,12 +487,47 @@ void GuestHandleText(NetPlay *n, const QString &text) {
             n->delay = 4;
         SetSessionKey(n);
         n->send_seq = n->recv_seq = 0;
-        n->status = NETPLAY_READY;
-        QObject::connect(n->socket, &QWebSocket::binaryMessageReceived, [n](const QByteArray &data) { HandleBinary(n, data); });
+        n->status = n->match_on ? NETPLAY_RUNNING : NETPLAY_READY;
+        NoDelay(n->socket);
+        QWebSocket *socket = n->socket;
+        QObject::connect(socket, &QWebSocket::binaryMessageReceived, [n, socket](const QByteArray &data) {
+            if (n->socket == socket)
+                HandleBinary(n, data);
+        });
         StartPinging(n);
+        if (n->match_on)
+            Resume(n);
     } else if (type == "deny") {
-        Close(n, "refused: " + message.value("why").toString().toStdString());
+        if (n->status == NETPLAY_RECONNECTING) // (the host has not seen the old connection go yet: it soon will)
+            GuestRetryLater(n);
+        else
+            Close(n, "refused: " + message.value("why").toString().toStdString());
     }
+}
+
+// The guest's connection to its host: the first, or one that makes a lost match's connection again
+void OpenGuestSocket(NetPlay *n) {
+    n->nonce.clear();
+    n->client_nonce.clear();
+    QWebSocket *socket = new QWebSocket();
+    n->socket = socket;
+    QObject::connect(socket, &QWebSocket::textMessageReceived, [n, socket](const QString &text) {
+        if (n->socket == socket)
+            GuestHandleText(n, text);
+    });
+    auto gone = [n, socket](const std::string &why) {
+        if (n->socket != socket || n->status == NETPLAY_CLOSED)
+            return;
+        if (n->status == NETPLAY_RECONNECTING)
+            GuestRetryLater(n); // (the host is not there yet: again in a moment)
+        else if (n->status == NETPLAY_RUNNING)
+            Lost(n, why);
+        else
+            Close(n, n->status == NETPLAY_CONNECTING && why.empty() ? "the host closed the connection (is the password right?)" : why.empty() ? "the other side has gone" : why);
+    };
+    QObject::connect(socket, &QWebSocket::disconnected, [gone]() { gone(""); });
+    QObject::connect(socket, &QWebSocket::errorOccurred, [gone, socket](QAbstractSocket::SocketError) { gone(socket->errorString().toStdString()); });
+    socket->open(n->url);
 }
 
 void Close(NetPlay *n, const std::string &reason, bool tell, const char *bye) {
@@ -396,6 +536,8 @@ void Close(NetPlay *n, const std::string &reason, bool tell, const char *bye) {
     n->status = NETPLAY_CLOSED;
     n->reason = reason;
     Detach(n);
+    if (n->retry_timer != nullptr)
+        n->retry_timer->stop();
     if (n->socket != nullptr) {
         if (tell && n->session_key.size() > 0)
             Send(n, Msg_Bye, QByteArray(bye != nullptr ? bye : ""));
@@ -458,6 +600,10 @@ void Reset(NetPlay *n) {
     n->auth_timer = nullptr;
     delete n->ping_timer;
     n->ping_timer = nullptr;
+    delete n->retry_timer;
+    n->retry_timer = nullptr;
+    n->match_on = false;
+    n->url.clear();
     n->status = NETPLAY_IDLE;
     n->reason.clear();
     n->nonce.clear();
@@ -569,23 +715,14 @@ bool NetPlay_Join(NetPlay *n, const char *game, const char *host, uint16_t port,
     n->host = false;
     n->game = game != nullptr ? game : "";
     n->password = password != nullptr ? password : "";
-    n->socket = new QWebSocket();
     n->status = NETPLAY_CONNECTING;
-    QObject::connect(n->socket, &QWebSocket::textMessageReceived, [n](const QString &text) { GuestHandleText(n, text); });
-    QObject::connect(n->socket, &QWebSocket::disconnected, [n]() {
-        if (n->status != NETPLAY_CLOSED)
-            Close(n, n->status == NETPLAY_CONNECTING ? "the host closed the connection (is the password right?)" : "the other side has gone");
-    });
-    QObject::connect(n->socket, &QWebSocket::errorOccurred, [n](QAbstractSocket::SocketError) {
-        if (n->status != NETPLAY_CLOSED)
-            Close(n, n->socket->errorString().toStdString());
-    });
-    n->socket->open(QUrl(QStringLiteral("ws://%1:%2/").arg(QString::fromUtf8(host != nullptr ? host : "127.0.0.1")).arg(port)));
+    n->url = QUrl(QStringLiteral("ws://%1:%2/").arg(QString::fromUtf8(host != nullptr ? host : "127.0.0.1")).arg(port));
+    OpenGuestSocket(n);
     return true;
 }
 
 void NetPlay_Stop(NetPlay *n) {
-    if (n->status == NETPLAY_READY || n->status == NETPLAY_RUNNING)
+    if (n->status == NETPLAY_READY || n->status == NETPLAY_RUNNING || n->status == NETPLAY_RECONNECTING)
         Close(n, "ended here", true, "");
     if (n->socket != nullptr)
         n->socket->flush();
@@ -622,6 +759,17 @@ void NetPlay_Poll(NetPlay *n) {
     if (QCoreApplication::instance() != nullptr)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 0);
     Voice_Pump(n);
+    // A match the other side has gone quiet in (the pings stop with the connection, even one the network has not reported gone): taken as lost. Not when this side has itself been away from
+    // polling (a level loading): the quiet was its own
+    if (n->status == NETPLAY_RUNNING) {
+        if (!n->last_poll.isValid() || n->last_poll.elapsed() > 1000 || !n->last_recv.isValid())
+            n->last_recv.start();
+        else if (n->last_recv.elapsed() > kSilenceMs)
+            Lost(n, "nothing from the other side for " + std::to_string(kSilenceMs / 1000) + " seconds");
+    }
+    n->last_poll.start();
+    if (n->status == NETPLAY_RECONNECTING && n->lost.elapsed() > kReconnectMs)
+        Close(n, "the other side did not come back (" + n->reason + ")");
     if (n->status == NETPLAY_SEARCHING && n->found) { // (the host has been heard: join it, outside the socket's signal)
         const std::string game = n->game, code = n->password, host = n->found_host.toStdString();
         const uint16_t port = n->found_port, discovery = n->discovery_port;
@@ -645,6 +793,8 @@ bool NetPlay_StartMatch(NetPlay *n, const uint8_t *data, size_t size) {
     Send(n, Msg_Start, QByteArray(reinterpret_cast<const char *>(data), (int)size));
     n->start_data.assign(data, data + size);
     n->status = NETPLAY_RUNNING;
+    n->match_on = true;
+    n->last_recv.start();
     n->frame = 0;
     return true;
 }
@@ -678,7 +828,7 @@ bool NetPlay_Frame(NetPlay *n, uint8_t local_pad, uint8_t *pad1, uint8_t *pad2) 
             return false;
         mine = local->second;
         theirs = remote->second;
-        n->local_inputs.erase(local);
+        n->local_inputs.erase(n->local_inputs.begin(), n->local_inputs.lower_bound(n->frame > kKeepInputs ? n->frame - kKeepInputs : 0)); // (kept a while: see Resume)
         n->remote_inputs.erase(remote);
     }
     *pad1 = n->host ? mine : theirs;
@@ -708,4 +858,9 @@ bool NetPlay_Desynced(const NetPlay *n, uint32_t *frame) {
     if (frame != nullptr)
         *frame = n->desync_frame;
     return n->desync;
+}
+
+void NetPlay_DropConnection(NetPlay *n) {
+    if (n->status == NETPLAY_RUNNING)
+        Lost(n, "dropped here");
 }
