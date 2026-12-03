@@ -164,6 +164,9 @@ typedef enum {
 
 // The first view is screen1p (Viewport.h) and the second screen2p: its planes, scroll, sprites and palette are set through those.
 void VDP_SetSplitScreen(VDPSplitMode mode);
+// The one view shown is screen2p, not screen1p (with VDP_SPLIT_NONE): a game whose logic keeps two cameras, as a split screen does, but shows each machine one of them (Sonic 2's online versus: the guest sees the second). Its
+// water is the second line of VDP_SetSplitWater, when that is set.
+void VDP_ShowSecondView(bool on);
 
 //Water in a split screen: each view is its own screen with its own water line, as if it had a horizontal interrupt of its own. `dry` and `wet` are the palettes (4 lines of 16 CRAM words, read live
 //as each frame is drawn), `line1` and `line2` the row of the first and the second view (counted in the view's own rows) the surface is at: the rows after it are drawn with the wet palette

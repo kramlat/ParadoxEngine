@@ -241,6 +241,26 @@ void VDP_SetSplitScreen(VDPSplitMode mode) {
 	vdp_split_mode = mode; // (the second view is screen2p)
 }
 
+static bool vdp_show_second; // the one view shown is screen2p (VDP_ShowSecondView)
+
+void VDP_ShowSecondView(bool on) {
+	vdp_show_second = on;
+}
+
+// screen2p drawn as the one view: the two viewports trade places while the frame's lines are drawn (after the vertical interrupt, which writes screen1p's scroll, and before the next); the H interrupt's counter stays
+// the first's (the game's own), and the water is the second's line of the split water (VDP_SetSplitWater), as a split screen's is
+static void VDP_TradeViews(void) {
+	const viewport_t first = screen1p;
+	screen1p = screen2p;
+	screen2p = first;
+	const int16_t counter = screen1p.hint_counter;
+	const bool enable = screen1p.hint_enable;
+	screen1p.hint_counter = screen2p.hint_counter;
+	screen1p.hint_enable = screen2p.hint_enable;
+	screen2p.hint_counter = counter;
+	screen2p.hint_enable = enable;
+}
+
 //VDP rendering
 #define SCREEN_PITCH (SCREEN_WIDTH + (VDP_INTERNAL_PAD * 2))
 
@@ -811,7 +831,7 @@ static inline void VDP_RefreshPalette(void) {
 	uint32_t *pal_to = &vdp_screen_pal[0][0];
 	for (size_t i = 0; i < ACTIVE_COLOURS; i++)
 		*pal_to++ = VDP_GetColour(i);
-	if (vdp_split_mode != VDP_SPLIT_NONE && vdp_water_dry != NULL) {
+	if ((vdp_split_mode != VDP_SPLIT_NONE || vdp_show_second) && vdp_water_dry != NULL) {
 		for (size_t i = 0; i < ACTIVE_COLOURS; i++) {
 			if (i < VDP_WATER_COLOURS) {
 				vdp_water_pal[0][i >> 4][i & 15] = VDP_ConvertColour(vdp_water_dry[i]);
@@ -967,12 +987,11 @@ static void VDP_GpuSnap(int views) {
 		}
 	}
 	VDP_GpuSnapPalette(&vdp_gpu_now.palettes[0], vdp_screen_pal);
-	if (views > 1) {
+	if (views > 1)
 		VDP_GpuSnapPalette(&vdp_gpu_now.palettes[1], screen2p.palette != NULL ? vdp_screen_pal2 : vdp_screen_pal);
-		if (vdp_water_dry != NULL) {
-			VDP_GpuSnapPalette(&vdp_gpu_now.palettes[2], vdp_water_pal[0]);
-			VDP_GpuSnapPalette(&vdp_gpu_now.palettes[3], vdp_water_pal[1]);
-		}
+	if ((views > 1 || vdp_show_second) && vdp_water_dry != NULL) {
+		VDP_GpuSnapPalette(&vdp_gpu_now.palettes[2], vdp_water_pal[0]);
+		VDP_GpuSnapPalette(&vdp_gpu_now.palettes[3], vdp_water_pal[1]);
 	}
 }
 
@@ -1020,18 +1039,25 @@ void VDP_DrawFrame(void) {
 	//drifted against the background whenever the screen scrolled.
 	if (vdp_vint != NULL)
 		vdp_vint();
+	if (vdp_show_second)
+		VDP_TradeViews();
 	VDP_DrawLines(true, false);
+	if (vdp_show_second)
+		VDP_TradeViews();
 }
 
 bool VDP_CaptureFrame(VDP_GpuFrame *frame, bool also_cpu) {
 	if (vdp_vint != NULL)
 		vdp_vint();
 	const int views = vdp_split_mode == VDP_SPLIT_NONE ? 1 : 2;
-	if (!VDP_GpuDrawable(views)) {
-		VDP_DrawLines(true, false);
+	if (vdp_show_second)
+		VDP_TradeViews();
+	const bool gpu = VDP_GpuDrawable(views);
+	VDP_DrawLines(gpu ? also_cpu : true, gpu);
+	if (vdp_show_second)
+		VDP_TradeViews();
+	if (!gpu)
 		return false;
-	}
-	VDP_DrawLines(also_cpu, true);
 	frame->words = vdp_gpu_words;
 	frame->count = vdp_gpu_count;
 	frame->width = SCREEN_WIDTH;
@@ -1109,7 +1135,7 @@ static void VDP_DrawLines(bool draw_cpu, bool capture) {
 	uint8_t *tom = vdp_mask;
 	const int16_t *hscroll = screen1p.hscroll;
 	const size_t rows = (size_t)VDP_OutputRows();
-	const bool water_split = (stacked || side) && vdp_water_dry != NULL;
+	const bool water_split = (stacked || side || vdp_show_second) && vdp_water_dry != NULL;
 
 	//Real HBlank hardware is an 8-bit down-counter (VDP register $0A) that reloads and fires every (vdp_hint_counter + 1) lines for as long as H-ints are
 	//enabled -- not a single one-shot interrupt at a fixed position. This loop covers the entire picture itself; there is no "remainder" left to draw
@@ -1118,10 +1144,15 @@ static void VDP_DrawLines(bool draw_cpu, bool capture) {
 	int32_t countdown = screen1p.hint_counter;
 	for (size_t y = 0; y < rows; y++, to += SCREEN_PITCH, tom += SCREEN_PITCH) {
 		if (!stacked && !side) {
+			const bool wet = water_split && (int16_t)y > vdp_water_line[1]; // (only the shown second view has a split water line in a single view)
 			if (capture)
-				VDP_GpuLine(0, y, SCREEN_WIDTH, &screen1p, 0, hscroll + 2 * y);
-			if (draw_cpu)
+				VDP_GpuLine(0, y, SCREEN_WIDTH, &screen1p, water_split ? (wet ? 3 : 2) : 0, hscroll + 2 * y);
+			if (draw_cpu) {
+				if (water_split)
+					vdp_draw_pal = vdp_water_pal[wet];
 				VDP_DrawScanline(y, to, tom, &vdp_sprite_cache[y], hscroll + 2 * y);
+				vdp_draw_pal = vdp_screen_pal;
+			}
 		} else if (stacked) {
 			//Two ordinary views (each a whole picture, with its own planes, scroll, sprites and palette), the first squashed into the top half of the picture and the second into the bottom half:
 			//each output row is the average of the rows of the view it covers
